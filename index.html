@@ -1546,7 +1546,7 @@ const MAIN = [
   ['planner', 'planner', 'nav_planner'], ['stats', 'stats', 'nav_stats']
 ];
 const MORE = [
-  ['lectures', 'mic', 'nav_lectures'], ['profile', 'user', 'nav_profile'], ['social', 'target', 'nav_social'], ['pomodoro', 'timer', 'nav_pomodoro'], ['exams', 'exam', 'nav_exams'], ['notes', 'note', 'nav_notes'], ['videotr', 'videotr', 'nav_videotr'],
+  ['lectures', 'mic', 'nav_lectures'], ['profile', 'user', 'nav_profile'], ['social', 'target', 'nav_social'], ['pomodoro', 'timer', 'nav_pomodoro'], ['exams', 'exam', 'nav_exams'], ['notes', 'note', 'nav_notes'],
   ['ai', 'ai', 'nav_ai'], ['settings', 'settings', 'nav_settings'], ['backup', 'backup', 'nav_backup'], ['search', 'search', 'nav_search']
 ];
 
@@ -7442,12 +7442,21 @@ async function mountVideoPlayer(host, blob, { title = '', fileName = '', startAt
       const s0 = tsec2(hh.a), e0 = tsec2(hh.b); if (txt && isFinite(s0)) list.push({ s: s0, e: isFinite(e0) && e0 > s0 ? Math.max(e0, s0 + 1.2) : s0 + 2, text: txt });
     });
     list.sort((x, y) => x.s - y.s);
+    // timing clean-up: a cue never runs into the next one, and never shows for less than 1.2 s
+    for (let k = 0; k < list.length - 1; k++) { if (list[k].e > list[k + 1].s && list[k + 1].s > list[k].s) list[k].e = list[k + 1].s; if (list[k].e - list[k].s < 1.2 && list[k + 1].s - list[k].s >= 1.2) list[k].e = list[k].s + 1.2; }
     return splitCues(list, 62);
   };
-  const fillText = (txt) => { // Latin runs (the English terms) are isolated so brackets and order never flip inside the Arabic sentence
+  const fillText = (txt) => { // colours: English terms blue, important bilingual terms (in brackets) gold, units and doses amber
     subBox.textContent = '';
-    const re = /([A-Za-z][A-Za-z0-9\-'’.\/% ]*[A-Za-z0-9%]|[A-Za-z])|(\d+(?:[.,]\d+)?\s?(?:mg|mcg|µg|mL|ml|kg|mmol|mEq|IU|mmHg|bpm|%))/g; let last = 0, m;
-    while ((m = re.exec(txt))) { if (m.index > last) subBox.append(document.createTextNode(txt.slice(last, m.index))); const b = document.createElement('bdi'); b.dir = 'ltr'; if (m[2]) { b.style.color = '#ffd60a'; b.style.fontWeight = '700'; b.textContent = m[2]; } else b.textContent = m[1]; subBox.append(b); last = m.index + m[0].length; }
+    const re = /\(([^()\n]{1,90})\)|([A-Za-z][A-Za-z0-9\-'’.\/% ]*[A-Za-z0-9%]|[A-Za-z])|(\d+(?:[.,]\d+)?\s?(?:mg|mcg|µg|mL|ml|kg|mmol|mEq|IU|mmHg|bpm|%))/g; let last = 0, m;
+    while ((m = re.exec(txt))) {
+      if (m.index > last) subBox.append(document.createTextNode(txt.slice(last, m.index)));
+      const b = document.createElement('bdi'); b.dir = 'ltr';
+      if (m[1] != null) { b.style.color = '#fde68a'; b.style.fontWeight = '700'; b.textContent = '(' + m[1] + ')'; }
+      else if (m[3]) { b.style.color = '#ffd60a'; b.style.fontWeight = '700'; b.textContent = m[3]; }
+      else { b.style.color = '#93c5fd'; b.textContent = m[2]; }
+      subBox.append(b); last = m.index + m[0].length;
+    }
     if (last < txt.length) subBox.append(document.createTextNode(txt.slice(last)));
   };
   const tickSubs = () => {
@@ -7519,6 +7528,7 @@ async function mountVideoPlayer(host, blob, { title = '', fileName = '', startAt
     const AI = __r('js/services/ai-generate.js');
     const keys = (AI.splitKeys ? AI.splitKeys(AI.getKey('gemini')) : [AI.getKey('gemini')]).map((k) => String(k || '').replace(/[^\x21-\x7E]/g, '')).filter(Boolean);
     if (!keys.length) { say(L('أضف مفاتيح Gemini من إعدادات الذكاء الاصطناعي أولاً (ممكن أكتر من مفتاح)', 'Add Gemini keys in AI settings first (several keys allowed)')); return; }
+    if (keys.length === 1 && !window.confirm(L('تستخدم مفتاحاً واحداً فقط، فالترجمة هتتم جزءاً بعد جزء وتاخد وقت أطول. لتسريعها أضف أكثر من مفتاح من إعدادات الذكاء الاصطناعي. متابعة؟', 'You use one key only, so translation runs part after part and takes longer. Add more keys in AI settings to speed it up. Continue?'))) return;
     if (blob.size > SUB_MAX) { say(L('الفيديو أكبر من 100 ميجا. جرّب مقطعاً أصغر', 'Video is over 100 MB. Try a shorter clip')); return; }
     const SUB_TEST_SEC = 0; // 0 = whole video (set to 60 to test only the first minute)
     const fullDur = Math.floor(v.duration || 0);
@@ -7526,7 +7536,7 @@ async function mountVideoPlayer(host, blob, { title = '', fileName = '', startAt
     const dur = SUB_TEST_SEC > 0 ? Math.min(fullDur, SUB_TEST_SEC) : fullDur;
     let model = 'gemini-2.5-flash';
     try { model = AI.getModel('gemini') || model; } catch (e) { /* keep default */ }
-    const SEG = SUB_TEST_SEC > 0 ? SUB_TEST_SEC : Math.max(30, Math.min(180, Math.ceil(dur / Math.max(1, keys.length) / 10) * 10)); // each request covers up to 3 min, shorter when that lets all keys work at once, one request each, spread over all keys in parallel
+    const SEG = SUB_TEST_SEC > 0 ? SUB_TEST_SEC : Math.max(30, Math.min(60, Math.ceil(dur / Math.max(1, keys.length) / 10) * 10)); // each request covers up to 3 min, shorter when that lets all keys work at once, one request each, spread over all keys in parallel
     const OV = 3; // each part is asked for 3 extra seconds so a sentence is not cut at the boundary; duplicates are dropped when merging
     const parts = [];
     for (let s = 0; s < dur; s += SEG) parts.push([s, Math.min(dur, s + SEG)]);
@@ -7539,7 +7549,7 @@ async function mountVideoPlayer(host, blob, { title = '', fileName = '', startAt
       let pcm = null, pcmRate = 16000;
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
-        if (AC) {
+        if (AC && blob.size <= 25 * 1024 * 1024) {
           setProg(L('جارٍ استخراج الصوت…', 'Extracting audio…'));
           const ctx = new AC({ sampleRate: 16000 });
           try {
@@ -7753,11 +7763,17 @@ async function mountVideoPlayer(host, blob, { title = '', fileName = '', startAt
   const miZi = mk(ICON.zin, L('تكبير الصورة', 'Zoom in'), () => stepZoom(0.25));
   const miSize = mk(ICON.size, L('حجم المشغل', 'Player size'), () => togglePop(sizePop));
   const miPip = mk(ICON.pip, L('نافذة عائمة', 'Picture-in-picture'), () => pipBtn.click()); miPip.hidden = !document.pictureInPictureEnabled;
+  // subtitles out to other apps (SRT / VTT) and the translated text copied in one tap
+  const cuesTs = (x) => { x = Math.max(0, x); const hh = Math.floor(x / 3600), mm = Math.floor(x % 3600 / 60), ss = Math.floor(x % 60), ms = Math.round((x - Math.floor(x)) * 1000); return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0') + '.' + String(Math.min(ms, 999)).padStart(3, '0'); };
+  const exportCues = (fmt) => { if (!cues.length) { say(L('لا توجد ترجمة لتصديرها بعد.', 'No subtitles to export yet.')); return; } const body = fmt === 'vtt' ? 'WEBVTT\n\n' + cues.map((c, i) => (i + 1) + '\n' + cuesTs(c.s) + ' --> ' + cuesTs(c.e) + '\n' + c.text + '\n').join('\n') : cues.map((c, i) => (i + 1) + '\n' + cuesTs(c.s).replace('.', ',') + ' --> ' + cuesTs(c.e).replace('.', ',') + '\n' + c.text + '\n').join('\n'); const u = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' })); const a = h('a', { href: u, download: (fileName || title || 'subtitles').replace(/\.[^.]+$/, '') + '.' + fmt }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); };
+  const miSrt = mk(ICON.file, L('تصدير الترجمة SRT', 'Export subtitles SRT'), () => exportCues('srt'));
+  const miVtt = mk(ICON.file, L('تصدير الترجمة VTT', 'Export subtitles VTT'), () => exportCues('vtt'));
+  const miCopy = mk(ICON.file, L('نسخ نص الترجمة', 'Copy subtitle text'), async () => { if (!cues.length) { say(L('لا توجد ترجمة لنسخها بعد.', 'No subtitles to copy yet.')); return; } try { await navigator.clipboard.writeText(cues.map((c) => c.text).join('\n')); } catch (e) { say(L('تعذّر النسخ.', 'Copy failed.')); } });
   const miEnh = mk(ICON.spark, L('تحسين الألوان', 'Enhance colours'), () => { enh = !enh; try { localStorage.setItem('apex_vp_enh', enh ? '1' : '0'); } catch (e) { /* ignore */ } applyFilter(); miEnh.classList.toggle('on', enh); });
   const miSharp = mk(ICON.sharp, L('حدة الصورة', 'Sharpen'), () => { sharp = !sharp; try { localStorage.setItem('apex_vp_sharp', sharp ? '1' : '0'); } catch (e) { /* ignore */ } applyFilter(); miSharp.classList.toggle('on', sharp); });
   miEnh.classList.toggle('on', enh); miSharp.classList.toggle('on', sharp);
   const morePop = h('div', { class: 'vp-pop wide' }, h('div', { class: 'vp-pop-row' }, h('b', null, L('المزيد', 'More')), h('button', { class: 'vp-chip', type: 'button', style: { flex: '0 0 auto', padding: '0 12px' }, onclick: () => togglePop(morePop) }, L('إغلاق', 'Close'))),
-    h('div', { class: 'vp-mgrid' }, miSub, miLoad, miAB, miEnh, miSharp, miZi, miZo, miSize, miPip));
+    h('div', { class: 'vp-mgrid' }, miSub, miLoad, miAB, miEnh, miSharp, miZi, miZo, miSize, miPip, miSrt, miVtt, miCopy));
   const moreBtn = btn(L('المزيد', 'More'), () => togglePop(morePop), ''); moreBtn.innerHTML = ICON.more;
   const pops = [sizePop, morePop, subPop];
   const anyPop = () => pops.some((q) => q.classList.contains('on'));
@@ -8379,10 +8395,11 @@ function wavFromFloat(f32, rate) {
 }
 const b64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 const ai0 = () => __r('js/services/ai-generate.js');
-async function geminiTranscribePart(blob, { key, model, lang, offset, signal }) {
+async function geminiTranscribePart(blob, { key, model, lang, offset, signal, fileUri = null, timeoutMs = 180000 }) {
   const langHint = lang === 'ar' ? 'Arabic (medical terms may be in English)' : lang === 'en' ? 'English' : 'Arabic and/or English (detect automatically; medical terms stay in English as spoken)';
   const prompt = `Transcribe this lecture audio faithfully. Language: ${langHint}. Return ONLY a JSON array of segments in order: [{"start": <seconds from the start of THIS audio, number>, "text": "<1-3 sentences>"}]. Do not summarise, translate or invent anything. If a part is unintelligible write "[غير واضح]".`;
-  const reqBody = JSON.stringify({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: blob.type || 'audio/wav', data: await b64(blob) } }, { text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 32000 } });
+  const audioPart = fileUri ? { fileData: { mimeType: (blob.type || 'audio/mp4').split(';')[0], fileUri } } : { inlineData: { mimeType: blob.type || 'audio/wav', data: await b64(blob) } };
+  const reqBody = JSON.stringify({ contents: [{ role: 'user', parts: [audioPart, { text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: fileUri ? 65536 : 32000 } });
   let res = null;
   const keyList = (ai0().splitKeys(key).length ? ai0().splitKeys(key) : [String(key)]).map((k) => String(k).replace(/[^\x21-\x7E]/g, '')).filter(Boolean);
   const gUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
@@ -8391,7 +8408,7 @@ async function geminiTranscribePart(blob, { key, model, lang, offset, signal }) 
     res = null;
     for (const k of keyList) {
       if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError');
-      const tc = new AbortController(); const tm = setTimeout(() => tc.abort(), 180000); // a stalled request never leaves the screen stuck
+      const tc = new AbortController(); const tm = setTimeout(() => tc.abort(), timeoutMs); // a stalled request never leaves the screen stuck
       const onOuter = () => tc.abort(); if (signal) signal.addEventListener('abort', onOuter, { once: true });
       try { res = await fetch(gUrl, { method: 'POST', signal: tc.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': k }, body: reqBody }); }
       catch (e) { res = null; if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError'); continue; }
@@ -8408,20 +8425,38 @@ async function geminiTranscribePart(blob, { key, model, lang, offset, signal }) 
   if (!Array.isArray(arr)) throw new Error(L('رد التفريغ غير مفهوم.', 'The transcription reply could not be parsed.'));
   return arr.map((s) => ({ start: Math.round(((parseT(s.start) || 0) + offset) * 10) / 10, text: String(s.text || '').trim() })).filter((s) => s.text);
 }
+async function geminiUploadAudio(key, blob, signal) {
+  const k = String(ai0().splitKeys(key)[0] || key).replace(/[^\x21-\x7E]/g, '');
+  const mime = (blob.type || 'audio/mp4').split(';')[0];
+  const fail = (code) => new Error(L('تعذّر رفع الصوت للتفريغ (HTTP ' + code + ').', 'Could not upload the audio for transcription (HTTP ' + code + ').'));
+  const start = await fetch('https://generativelanguage.googleapis.com/upload/v1beta/files', { method: 'POST', signal, headers: { 'x-goog-api-key': k, 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start', 'X-Goog-Upload-Header-Content-Length': String(blob.size), 'X-Goog-Upload-Header-Content-Type': mime, 'Content-Type': 'application/json' }, body: JSON.stringify({ file: { display_name: 'lecture-audio' } }) });
+  if (!start.ok) throw fail(start.status);
+  const upUrl = start.headers.get('X-Goog-Upload-URL'); if (!upUrl) throw new Error(L('تعذّر رفع الصوت للتفريغ.', 'Could not upload the audio for transcription.'));
+  const up = await fetch(upUrl, { method: 'POST', signal, headers: { 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' }, body: blob });
+  if (!up.ok) throw fail(up.status);
+  const f = (await up.json()).file || {};
+  for (let i = 0; i < 300 && f.state !== 'ACTIVE'; i++) {
+    if (f.state === 'FAILED') throw new Error(L('فشلت معالجة الصوت على خوادم Google.', 'Audio processing failed on Google servers.'));
+    await new Promise((r) => setTimeout(r, 2000));
+    if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError');
+    const g = await fetch('https://generativelanguage.googleapis.com/v1beta/' + f.name, { signal, headers: { 'x-goog-api-key': k } });
+    if (!g.ok) throw fail(g.status);
+    Object.assign(f, await g.json());
+  }
+  if (f.state !== 'ACTIVE') throw new Error(L('الصوت لم يصبح جاهزاً في الوقت المحدد.', 'The audio was not ready in time.'));
+  return f.uri;
+}
 async function transcribeRecording(blob, { lang = 'auto', onProgress = () => {}, signal } = {}) {
   const ai = __r('js/services/ai-generate.js'); const key = ai.getKey('gemini');
   if (!key) throw new Error(L('التفريغ يحتاج مفتاح Gemini. أضفه من «مساعد الذكاء الاصطناعي» ثم أعد المحاولة. التسجيل نفسه محفوظ.', 'Transcription needs a Gemini key. Add it in the AI assistant and retry. The recording itself is safe.'));
   if (navigator.onLine === false) throw new Error(L('لا يوجد اتصال بالإنترنت. التفريغ يحتاج إنترنت.', 'No internet connection. Transcription needs internet.'));
   const model = (ai.getModel && ai.getModel('gemini')) || 'gemini-2.5-flash'; const out = [];
   if (blob.size <= 14 * 1024 * 1024) { onProgress(0.05); out.push(...await geminiTranscribePart(blob, { key, model, lang, offset: 0, signal })); onProgress(1); return out; }
-  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error(L('الملف كبير ولا يمكن تقسيمه في هذا المتصفح.', 'File is large and cannot be split in this browser.'));
-  let ctx, audio; try { ctx = new AC({ sampleRate: 16000 }); audio = await ctx.decodeAudioData(await blob.arrayBuffer()); }
-  catch (e) { throw new Error(L('الملف كبير جداً أو غير قابل للتقسيم على هذا الجهاز. جرّب ملفاً أقصر (حتى ~60 دقيقة).', 'The file is too large or cannot be split on this device. Try a shorter file (up to ~60 minutes).')); }
-  finally { try { ctx && ctx.close(); } catch (e) { /* ignore */ } }
-  const rate = audio.sampleRate, ch = audio.numberOfChannels, len = audio.length, seg = 6 * 60 * rate; const mono = new Float32Array(len);
-  for (let c = 0; c < ch; c++) { const d = audio.getChannelData(c); for (let i = 0; i < len; i++) { mono[i] += d[i] / ch; if ((i & 0x1FFFFF) === 0 && i) await new Promise((r) => setTimeout(r, 0)); } }
-  const parts = Math.ceil(len / seg);
-  for (let p = 0; p < parts; p++) { if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError'); onProgress(p / parts); out.push(...await geminiTranscribePart(wavFromFloat(mono.subarray(p * seg, Math.min(len, (p + 1) * seg)), rate), { key, model, lang, offset: (p * seg) / rate, signal })); }
+  // Long recordings: upload the compressed file and transcribe it in one request. Nothing is decoded on this device, so no large memory copies freeze the screen.
+  onProgress(0.02);
+  const fileUri = await geminiUploadAudio(key, blob, signal);
+  onProgress(0.2);
+  out.push(...await geminiTranscribePart(blob, { key, model, lang, offset: 0, signal, fileUri, timeoutMs: 900000 }));
   onProgress(1); return out;
 }
 
@@ -11739,7 +11774,7 @@ let _vtLoad = null;
 function loadVideotr() {
   if (_vtLoad) return _vtLoad;
   if (__d['js/features/videotr/videotr.js']) return (_vtLoad = Promise.resolve());
-  _vtLoad = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'video-translator.js?v=5.88'; s.onload = () => res(); s.onerror = () => { _vtLoad = null; rej(new Error('video-translator.js failed to load')); }; document.head.appendChild(s); });
+  _vtLoad = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'video-translator.js?v=5.89'; s.onload = () => res(); s.onerror = () => { _vtLoad = null; rej(new Error('video-translator.js failed to load')); }; document.head.appendChild(s); });
   return _vtLoad;
 }
 const ROUTES = {
@@ -11757,8 +11792,7 @@ const ROUTES = {
   lectures:  () => Promise.resolve().then(() => __r('js/features/lectures/lectures.js')),
   search:    () => Promise.resolve().then(() => __r('js/features/search/search.js')),
   profile:   () => Promise.resolve().then(() => __r('js/features/profile/profile.js')),
-  social:    () => Promise.resolve().then(() => __r('js/features/social/social.js')),
-  videotr:   () => loadVideotr().then(() => __r('js/features/videotr/videotr.js'))
+  social:    () => Promise.resolve().then(() => __r('js/features/social/social.js'))
 };
 const routeNames = Object.keys(ROUTES);
 
