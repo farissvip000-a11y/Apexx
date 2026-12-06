@@ -11809,7 +11809,7 @@ let _vtLoad = null;
 function loadVideotr() {
   if (_vtLoad) return _vtLoad;
   if (__d['js/features/videotr/videotr.js']) return (_vtLoad = Promise.resolve());
-  _vtLoad = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'video-translator.js?v=5.91'; s.onload = () => res(); s.onerror = () => { _vtLoad = null; rej(new Error('video-translator.js failed to load')); }; document.head.appendChild(s); });
+  _vtLoad = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'video-translator.js?v=5.101'; s.onload = () => res(); s.onerror = () => { _vtLoad = null; rej(new Error('video-translator.js failed to load')); }; document.head.appendChild(s); });
   return _vtLoad;
 }
 const ROUTES = {
@@ -14811,7 +14811,7 @@ const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|ogv|3gp)$/i;
 const MAX_VIDEO_BYTES = 8 * 1024 * 1024 * 1024;       // validation limit: 8 GB (only audio is read for MP4/AAC)
 const MAX_DECODE_BYTES = 1200 * 1024 * 1024;          // fallback path must hold the whole file in memory: refuse above this
 const MAX_SUB_BYTES = 5 * 1024 * 1024;
-const CHUNK_SEC = 75, CHUNK_PAD = 2;
+const CHUNK_SEC = 45, CHUNK_PAD = 2;
 
 // ---------- small helpers ----------
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -15047,6 +15047,7 @@ function numbersMissing(src, tr) {
 function buildTranscribePrompt(lang) {
   const hint = lang === 'ar' ? 'The speech is mainly Arabic (medical terms may be spoken in English).' : lang && lang !== 'auto' ? 'The speech is mainly ' + (LANG_NAME[lang] || lang) + '.' : 'Detect the spoken language automatically (it may mix Arabic and English).';
   return 'You are a precise transcriber of medical-school lectures. Transcribe the speech in this audio faithfully, in the language it is spoken. ' + hint +
+    ' Transcribe EVERY spoken sentence from the first second to the last: never skip, merge away or summarise anything, including short answers, questions, asides, numbers, percentages, ranges and units (write digits and units exactly as said, e.g. "45%", "150,000 to 450,000 per microliter", "ml" for milliliter). If the speaker stops talking, add nothing for that gap.' +
     ' Do NOT translate, summarise, correct or add anything. Keep medical terms, drug names, numbers, units and abbreviations exactly as spoken; write English medical terms in Latin letters even inside Arabic speech.' +
     ' Return ONLY a JSON array in time order: [{"start": <seconds from the beginning of THIS audio>, "end": <seconds>, "text": "<one or two sentences, 2 to 12 seconds>"}].' +
     ' If a part is unintelligible, add a segment whose text is "[unclear]". If there is no speech at all, return [].';
@@ -15054,7 +15055,7 @@ function buildTranscribePrompt(lang) {
 
 // Share of a chunk's own time that the transcript covers. A lecture chunk normally covers most of it; a very low share means
 // the model dropped speech, which triggers the single automatic retry.
-const SHORT_COVERAGE = 0.35;
+const SHORT_COVERAGE = 0.6;
 function speechCoverage(segs, chunk) {
   const span = Math.max(1e-6, chunk.own1 - chunk.own0); let covered = 0;
   for (const s of segs || []) { const a = Math.max(s.start, chunk.own0), b = Math.min(s.end, chunk.own1); if (b > a) covered += b - a; }
@@ -15113,10 +15114,10 @@ class KeyPool {
           else if (kind === 'auth') { slot.dead = true; lastAuth = e; queue.unshift(task); if (self.healthy === 0) failRest(lastAuth); }
           else if (kind === 'bad') onFail(task, e);
           else {
-            task.attempts++;
+            task.attempts++; if (kind === 'rate') { task.rateTries = (task.rateTries || 0) + 1; task.attempts--; }   // quota waits are patient: other keys keep working meanwhile
             if (kind === 'rate') { slot.rateStreak++; if (/per day|daily|PerDay/i.test(String(e.message))) { slot.dead = true; if (self.healthy === 0) { queue.unshift(task); failRest(e); continue; } } slot.cool = self.now() + Math.min(5 * 60000, (self.cooldowns.rate || 0) * Math.pow(1.7, slot.rateStreak - 1)); }
             else slot.cool = self.now() + (self.cooldowns[kind] || 0);
-            if (task.attempts >= self.maxAttempts) onFail(task, e); else queue.push(task);
+            if (task.attempts >= self.maxAttempts || (task.rateTries || 0) >= 12) onFail(task, e); else queue.push(task);
           }
         } finally { inflight--; }
       }
@@ -15247,8 +15248,15 @@ async function openAudioSource(file) {
 // keys already saved in the AI settings; the key travels only in the x-goog-api-key header, never in a URL or a log.
 // ===================================================================================================================
 const blobToB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
-const GEMINI_TIMEOUT_MS = 150000;   // a 75 s audio chunk can take a while to transcribe
-async function geminiCall({ key, model, parts, system, signal, maxOut = 8192 }) {
+const GEMINI_TIMEOUT_MS = 90000;   // a 75 s audio chunk can take a while to transcribe
+const NO_THINK_BAD = new Set();   // models that rejected the thinking switch: never send it again
+function thinkingCfg(model) { if (NO_THINK_BAD.has(model)) return null; return /2\.5/.test(model) ? { thinkingBudget: 0 } : /(^|[-.])3(\.|-)/.test(model) ? { thinkingLevel: 'minimal' } : null; }
+async function geminiCall(o) {
+  const tc = thinkingCfg(o.model);
+  try { return await geminiCallOnce({ ...o, thinking: tc }); }
+  catch (e) { if (tc && e && e.status === 400 && /thinking/i.test(String(e.message))) { NO_THINK_BAD.add(o.model); return geminiCallOnce({ ...o, thinking: null }); } throw e; }
+}
+async function geminiCallOnce({ key, model, parts, system, signal, maxOut = 8192, thinking = null }) {
   // Hard time limit per request: a hung connection must not block a worker forever. The caller's own abort still wins.
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), GEMINI_TIMEOUT_MS);
   const onCallerAbort = () => ctl.abort(); if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', onCallerAbort, { once: true }); }
@@ -15256,7 +15264,7 @@ async function geminiCall({ key, model, parts, system, signal, maxOut = 8192 }) 
   try {
     res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
       method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': String(key).replace(/[^\x21-\x7E]/g, '') },
-      body: JSON.stringify({ ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: maxOut } })
+      body: JSON.stringify({ ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: maxOut, ...(thinking ? { thinkingConfig: thinking } : {}) } })
     });
   } catch (e) {
     clearTimeout(timer); if (signal) signal.removeEventListener('abort', onCallerAbort);
@@ -15481,16 +15489,16 @@ class Processor {
   }
   _sttTask(c, lastIndex) {
     const self = this, p = this.p;
-    const once = (segs) => {
+    const once = (segs, act) => {
       // one automatic retry per chunk, ever: only when the transcript covers far less speech than the chunk holds
-      if (c.autoRetried || act < 0.2 || speechCoverage(segs, c) >= SHORT_COVERAGE) return null;   // silence (act < 0.2) is not missed speech
-      c.autoRetried = true; return true;
+      if ((c.autoRetried || 0) >= 2 || act < 0.2 || speechCoverage(segs, c) >= SHORT_COVERAGE) return null;   // silence (act < 0.2) is not missed speech
+      c.autoRetried = (c.autoRetried || 0) + 1; return true;
     };
     return { id: 'stt' + c.index, kind: 'stt', chunk: c, async run(key, { signal }) {
       let act = 1;
       const transcribe = async () => { const a = await getSttAudio(self.src, c.a0, c.a1); act = a.activity == null ? 1 : a.activity; return STT_PROVIDERS.gemini.transcribe({ blob: a.blob, mime: a.mime, chunk: { ...c, last: c.index === lastIndex }, lang: p.srcLang, key, model: self.h.model(), signal }); };
       let segs = await transcribe();
-      if (once(segs)) {
+      for (let k = 0; k < 2 && once(segs, act); k++) {
         const again = await transcribe();
         if (speechCoverage(again, c) > speechCoverage(segs, c)) segs = again;   // keep whichever covers more speech
       }
@@ -15681,6 +15689,7 @@ const VT_PLAYER_CSS = `
 .vt-vbox{border-radius:0;background:radial-gradient(120% 90% at 50% 0%,#1b1b2e 0%,#000 70%)}
 .vt-vbox video{border-radius:0}
 .vt-sub{bottom:0}
+.vt-own .vp-sub{display:none!important}
 .vt-sub span{border-radius:10px;padding:4px 12px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 4px 14px rgba(0,0,0,.35)}
 .vt-ctl{padding:10px 12px 12px;background:linear-gradient(180deg,rgba(10,10,18,.2),rgba(10,10,18,.92) 35%,#0a0a12)}
 .vt-ctl .vt-bar{gap:10px}
@@ -15901,7 +15910,8 @@ async function renderProject(root, id, ext = null) {
   }
   function paintSub() {
     subBox.textContent = ''; const s = activeIdx >= 0 ? p.segments[activeIdx] : null; subBox.style.fontSize = (0.95 * p.prefs.fs) + 'rem';
-    subBox.style.top = subBox.style.bottom = ''; subBox.style.transform = ''; if (p.prefs.pos === 'top') subBox.style.top = '6px'; else if (p.prefs.pos === 'middle') { subBox.style.top = '50%'; subBox.style.transform = 'translateY(-50%)'; } else subBox.style.bottom = '8px';
+    subBox.style.top = subBox.style.bottom = ''; subBox.style.transform = ''; if (p.prefs.pos === 'top') subBox.style.top = '6px'; else if (p.prefs.pos === 'middle') { subBox.style.top = '50%'; subBox.style.transform = 'translateY(-50%)'; } else subBox.style.bottom = ext ? '64px' : '8px';   // inside the library player: sit above its control bar
+    if (ext && ext.overlay) ext.overlay.classList.toggle('vt-own', !!(p.prefs.show && p.segments.some((x) => x.mt || x.edit != null)));   // our translation replaces the player's older subtitle layer
     if (!s || !p.prefs.show) return; const tr = segDisplay(s); const m = p.prefs.mode;
     if (m === 'orig' || !tr) subBox.append(E('span', { class: 'o', dir: 'auto' }, ...hl(s.text, 'orig')));
     else { subBox.append(E('span', { dir: rtl ? 'rtl' : 'ltr' }, ...hl(tr, 'tr'))); if (m === 'bi') subBox.append(E('span', { class: 'o', dir: 'auto', style: { fontSize: '.8em' } }, s.text)); }
@@ -16083,7 +16093,7 @@ async function renderProject(root, id, ext = null) {
   root.append(E('div', { class: 'vt vt-proj' }, ext ? E('span', { hidden: true }) : head, meta, E('div', { class: 'vt-body' }, left, right)));
   paintBanner(); paintProc(); syncRows(); paintSub();
   if (ext) attachExt(ext.video); else if (src.kind === 'file' && file) attachVideo(file); else if (src.kind === 'youtube') attachYT();
-  return () => { alive = false; clearInterval(timer); clearTimeout(rt); document.removeEventListener('keydown', onKey); document.removeEventListener('fullscreenchange', onFs); try { if (pl) { p.pos = pl.time() || 0; if (pl.destroy) pl.destroy(); } } catch (e) { /* ignore */ } if (running()) proc.pause(); if (objUrl) URL.revokeObjectURL(objUrl); save(true); };
+  return () => { try { if (ext && ext.overlay) ext.overlay.classList.remove('vt-own'); } catch (e) { /* ignore */ } alive = false; clearInterval(timer); clearTimeout(rt); document.removeEventListener('keydown', onKey); document.removeEventListener('fullscreenchange', onFs); try { if (pl) { p.pos = pl.time() || 0; if (pl.destroy) pl.destroy(); } } catch (e) { /* ignore */ } if (running()) proc.pause(); if (objUrl) URL.revokeObjectURL(objUrl); save(true); };
 }
 
 // Hand-off from the library viewer: it sets window.__vtHandoff = { file, name } and opens #/videotr.
@@ -16115,7 +16125,6 @@ async function mountForLibrary(host, { video, overlay, blob, key, title }) {
 
 
 };
-
 </script><!--VT-BUNDLE-END-->
 <noscript>APEX 27 needs JavaScript.</noscript>
 <script>(function(){if(/[?&]code=/.test(location.search)&&localStorage.getItem('apex_social_verifier')){var c=document.createElement('script');c.src='social-config.js';c.onload=function(){var m=document.createElement('script');m.src='social.js';document.head.appendChild(m);};document.head.appendChild(c);}})();</script>
