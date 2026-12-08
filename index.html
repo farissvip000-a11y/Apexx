@@ -1550,6 +1550,7 @@ onRoute();
 };
 
 __d['js/app.js'] = function(exports){'use strict';
+  const L = (a, e) => (document.documentElement.lang === 'ar' ? a : e);
 __r('js/services/study-tracker.js');
 
 const { openDB } = __r('js/database/db.js');
@@ -4441,6 +4442,7 @@ async function render(root) {
 
 };
 __d['js/features/exams/exams.js'] = function(exports){'use strict';
+  const L = (a, e) => (document.documentElement.lang === 'ar' ? a : e);   // bilingual label helper (was missing here: caused 'L is not defined' on Create exam)
 const { aiAvailable, aiMenu, aiTileBtn, aiPageBtn, aiGenBtn } = __r('js/features/ai/ai-actions.js');
 Object.defineProperty(exports,'render',{enumerable:true,get:()=>render});
 const db = __r('js/database/db.js');
@@ -14811,7 +14813,7 @@ const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|ogv|3gp)$/i;
 const MAX_VIDEO_BYTES = 8 * 1024 * 1024 * 1024;       // validation limit: 8 GB (only audio is read for MP4/AAC)
 const MAX_DECODE_BYTES = 1200 * 1024 * 1024;          // fallback path must hold the whole file in memory: refuse above this
 const MAX_SUB_BYTES = 5 * 1024 * 1024;
-const CHUNK_SEC = 45, CHUNK_PAD = 2;
+const CHUNK_SEC = 45, CHUNK_PAD = 4;   // 4 s of overlap so a sentence crossing a chunk border is heard whole
 
 // ---------- small helpers ----------
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -15032,6 +15034,9 @@ function parseTranslationReply(text, items) {
   const j = parseModelJson(text); const arr = Array.isArray(j) ? j : (j && Array.isArray(j.segments) ? j.segments : null);
   const terms = j && !Array.isArray(j) && Array.isArray(j.terms) ? j.terms.filter((x) => x && x.en && x.tr).slice(0, 12).map((x) => ({ en: String(x.en).slice(0, 80), tr: String(x.tr).slice(0, 80) })) : [];
   if (!arr) return null; const want = new Set(items.map((s) => s.id)); const got = new Map();
+  // Some replies rename the ids but keep the order: map by position when no id matches.
+  const anyMatch = arr.some((r) => r && want.has(String(r.id)));
+  if (!anyMatch && arr.length === items.length) arr.forEach((r, k) => { if (r && typeof r.t === 'string') r.id = items[k].id; });
   for (const r of arr) { if (r && want.has(String(r.id)) && typeof r.t === 'string' && r.t.trim()) got.set(String(r.id), { t: r.t.trim().replace(/\[unclear\]/gi, '[غير واضح]').slice(0, 3000), flag: r.flag === 'unclear' || r.flag === 'term' ? r.flag : '' }); }
   return { got, missing: items.filter((s) => !got.has(s.id)).map((s) => s.id), terms };
 }
@@ -15303,7 +15308,8 @@ window.apexOpenMp4Audio = openMp4Audio;
 // Falls back to the original audio (WAV/AAC) if the browser cannot encode Opus.
 // ===================================================================================================================
 const LOW_DATA_TARGET_BYTES = 6 * 1024 * 1024;
-function opusBitrateFor(durationSec) { const bps = Math.round(LOW_DATA_TARGET_BYTES * 8 / Math.max(60, durationSec || 3600)); return Math.max(6000, Math.min(12000, bps)); }
+// Quality first: 12 kbps mono for every video length (about 5.4 MB per hour of audio).
+function opusBitrateFor(durationSec) { return 12000; }
 const OGG_CRC_TABLE = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let r = i << 24; for (let j = 0; j < 8; j++) r = (r & 0x80000000) ? ((r << 1) ^ 0x04c11db7) : (r << 1); t[i] = r >>> 0; } return t; })();
 function oggCrc(bytes) { let c = 0; for (let i = 0; i < bytes.length; i++) c = (((c << 8) ^ OGG_CRC_TABLE[((c >>> 24) ^ bytes[i]) & 0xff]) >>> 0); return c; }
 function concatBytes(list) { let n = 0; for (const x of list) n += x.length; const out = new Uint8Array(n); let o = 0; for (const x of list) { out.set(x, o); o += x.length; } return out; }
@@ -15436,7 +15442,7 @@ function projectStats(p) {
 // neighbours are transcribed, so the student can start watching with subtitles long before the whole video is done.
 // ===================================================================================================================
 class UserError extends Error { constructor(code, msg) { super(msg || code); this.name = 'UserError'; this.code = code; } }
-const TR_BATCH = 40;
+const TR_BATCH = 12;   // small batches: large ones make the model silently skip sentences
 function mergeTerms(p, terms) {
   const map = new Map((p.terms || []).map((t) => [t.en.toLowerCase(), t]));
   for (const t of terms || []) { const k = t.en.toLowerCase(); const e = map.get(k); if (e) { e.count = (e.count || 1) + 1; } else map.set(k, { en: t.en, tr: t.tr, count: 1 }); }
@@ -15479,12 +15485,24 @@ class Processor {
     return { id: 'tr' + c.index, kind: 'tr', chunk: c, async run(key, { signal }) {
       const segs = p.segments.filter((s) => s.chunk === c.index); if (!segs.length) return;
       const i0 = p.segments.indexOf(segs[0]); const prev = p.segments.slice(Math.max(0, i0 - 2), i0); const next = p.segments.slice(i0 + segs.length, i0 + segs.length + 2);
-      const todo = segs.filter((s) => !s.mt && s.edit == null);
-      for (let i = 0; i < todo.length; i += TR_BATCH) {
-        const items = todo.slice(i, i + TR_BATCH); const r = await TR_PROVIDERS.gemini.translate({ items, prev, next, srcLang: p.srcLang, tgtLang: p.tgtLang, context: p.context, bilingualTerms: p.bilingualTerms, glossary: p.terms || [], key, model: self.h.model(), signal });
-        applyTranslation(p, r, items); self.h.update();
-        if (r.missing.length) throw new HttpError(200, r.missing.length + ' segments missing in the reply', 'parse');
+      // Every sentence must end up translated. Missing sentences are re-asked in smaller batches; the last few go one by one.
+      let pending = segs.filter((s) => !s.mt && s.edit == null);
+      const callTr = (items) => TR_PROVIDERS.gemini.translate({ items, prev, next, srcLang: p.srcLang, tgtLang: p.tgtLang, context: p.context, bilingualTerms: p.bilingualTerms, glossary: p.terms || [], key, model: self.h.model(), signal });
+      for (let round = 0; round < 3 && pending.length; round++) {
+        const size = round === 0 ? TR_BATCH : Math.max(1, Math.ceil(pending.length / 3));
+        const nextRound = [];
+        for (let i = 0; i < pending.length; i += size) {
+          const items = pending.slice(i, i + size); const r = await callTr(items);
+          applyTranslation(p, r, items); self.h.update();
+          for (const id of r.missing) { const it = items.find((x) => x.id === id); if (it) nextRound.push(it); }
+        }
+        pending = nextRound;
       }
+      for (const it of pending) {                       // last resort: one sentence per request
+        const r = await callTr([it]); applyTranslation(p, r, [it]); self.h.update();
+      }
+      pending = pending.filter((it) => { const seg = p.segments.find((x) => x.id === it.id); return !seg || !seg.mt; });
+      if (pending.length) throw new HttpError(200, pending.length + ' sentences still untranslated', 'parse');
     } };
   }
   _sttTask(c, lastIndex) {
@@ -16125,6 +16143,7 @@ async function mountForLibrary(host, { video, overlay, blob, key, title }) {
 
 
 };
+
 </script><!--VT-BUNDLE-END-->
 <noscript>APEX 27 needs JavaScript.</noscript>
 <script>(function(){if(/[?&]code=/.test(location.search)&&localStorage.getItem('apex_social_verifier')){var c=document.createElement('script');c.src='social-config.js';c.onload=function(){var m=document.createElement('script');m.src='social.js';document.head.appendChild(m);};document.head.appendChild(c);}})();</script>
