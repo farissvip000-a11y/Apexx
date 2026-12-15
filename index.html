@@ -2767,9 +2767,18 @@ function aiHome(allDocs, nav) {
     h('div', { class: 'axh-sec' }, h('h3', null, m('المحادثات السابقة', 'Recent conversations'))), recents);
 }
 
+// Shared source list for every dropdown: sorted, clean names, file type shown once.
+function apexSrcLabel(d) {
+  const clean = String(d.name || '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean + ' (' + String(d.kind || '').toUpperCase() + ')';
+}
+function apexSrcOptions(docs, selectedId) {
+  return [...docs].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))).map((d) =>
+    h('option', { value: d.id, selected: !!selectedId && d.id === selectedId }, apexSrcLabel(d)));
+}
 function askCard(allDocs, opts = {}, back = null) {
   const ar = getLang() !== 'en', m = (a, e) => (ar ? a : e);
-  const docSel = h('select', { 'aria-label': t('ai_source') }, h('option', { value: '' }, t('ai_paste_instead')), allDocs.map((d) => h('option', { value: d.id }, `${d.name} (${d.kind.toUpperCase()})`)));
+  const docSel = h('select', { 'aria-label': t('ai_source') }, h('option', { value: '' }, t('ai_paste_instead')), apexSrcOptions(allDocs));
   const paste = h('textarea', { rows: 3, placeholder: t('ai_paste_ph'), style: { direction: 'auto' } });
   const log = h('div', { class: 'axc-log', 'aria-live': 'polite' });
   const q = h('textarea', { rows: 1, placeholder: t('ai_ask_ph'), 'aria-label': t('ai_ask_ph') });
@@ -2913,7 +2922,7 @@ function generatorCard(allDocs) {
     custom.value = p.models.some((m) => m.id === cur) ? '' : cur;
   }
   const chosenModel = () => custom.value.trim() || modelSel.value;
-  const docSel = h('select', null, h('option', { value: '' }, t('ai_paste_instead')), allDocs.map((d) => h('option', { value: d.id }, `${d.name} (${d.kind.toUpperCase()})`)));
+  const docSel = h('select', null, h('option', { value: '' }, t('ai_paste_instead')), apexSrcOptions(allDocs));
   const paste = h('textarea', { rows: 5, placeholder: t('ai_paste_ph') });
   const kindSel = h('select', null, h('option', { value: 'questions' }, t('ai_gen_questions')), h('option', { value: 'cards' }, t('ai_gen_cards')));
   const count = h('input', { type: 'number', min: 3, max: 30, value: 10 });
@@ -3616,7 +3625,7 @@ function aiMenu(d, opts) {
   }
   const item = (ic, label, fn) => h('button', { class: 'btn secondary', type: 'button', style: { width: '100%', justifyContent: 'flex-start', marginBottom: '8px' }, onclick: () => { m.close(); fn(); }, html: icon(ic) + `<span>${label}</span>` });
   const m = modal({ title: `${t('ai_btn')} — ${d.name}`, body: h('div', null,
-    item('ai', t('ai_menu_ask'), () => aiAsk(d)), item('cards', t('ai_menu_cards'), () => aiGenerate({ kind: 'cards', doc: d })), item('check', t('ai_menu_questions'), () => aiGenerate({ kind: 'questions', doc: d })), item('ai', (document.documentElement.lang || 'ar') !== 'en' ? 'توليد شرائح (PPTX)' : 'Generate slides (PPTX)', () => aiSlides({ doc: d }))),
+    item('ai', t('ai_menu_ask'), () => aiAsk(d)), item('cards', t('ai_menu_cards'), () => aiGenerate({ kind: 'cards', doc: d })), item('check', t('ai_menu_questions'), () => aiGenerate({ kind: 'questions', doc: d })), item('ai', (document.documentElement.lang || 'ar') !== 'en' ? 'توليد شرائح (PPTX)' : 'Generate slides (PPTX)', () => aiSlides({ doc: d })), item('ai', (document.documentElement.lang || 'ar') !== 'en' ? 'توليد شرح صوتي' : 'Audio explanation', () => { window.__alPreset = [d.id]; appGo('audiolec/new'); })),
     actions: [{ label: t('close'), kind: 'ghost' }] });
 }
 
@@ -3818,7 +3827,7 @@ async function aiSlides({ doc = null, text: presetText = null, name = '' } = {})
   const ar = (document.documentElement.lang || 'ar') !== 'en'; const L = (a, e) => (ar ? a : e);
   const [allDocs, subjects] = await Promise.all([db.getAll('documents'), db.getAll('subjects')]);
   const docs = allDocs.filter((x) => KINDS.includes(x.kind));
-  const docSel = h('select', null, (presetText ? [h('option', { value: '__text__', selected: true }, L('نص المحاضرة: ', 'Lecture text: ') + name)] : []).concat([h('option', { value: '__topic__', selected: !doc && !presetText }, L('موضوع (بدون ملف)', 'Topic (no file)'))]).concat(docs.map((x) => h('option', { value: x.id, selected: !!doc && x.id === doc.id }, `${x.name} (${x.kind.toUpperCase()})`))));
+  const docSel = h('select', null, (presetText ? [h('option', { value: '__text__', selected: true }, L('نص المحاضرة: ', 'Lecture text: ') + name)] : []).concat([h('option', { value: '__topic__', selected: !doc && !presetText }, L('موضوع (بدون ملف)', 'Topic (no file)'))]).concat(apexSrcOptions(docs, doc && doc.id)));
   const topicIn = h('input', { type: 'text', placeholder: L('مثال: الجهاز المناعي، الأنيميا، الفطريات', 'e.g. Immune system, anemia, fungi'), style: { direction: 'auto' } });
   const topicBox = h('div', { class: 'field', hidden: docSel.value !== '__topic__' }, h('label', null, L('الموضوع', 'Topic')), topicIn);
   let styleObj = null; let verbTouched = false; let fsPrompt = null; const unitWord = (kind, isAr) => (kind === 'pptx' ? (isAr ? 'الشرائح' : 'slides') : (isAr ? 'الصفحات' : 'pages'));
@@ -4236,7 +4245,7 @@ async function aiGenerate({ kind, doc = null, deckId = null, onDone } = {}) {
   if (!guard()) return;
   const [allDocs, decks, subjects] = await Promise.all([db.getAll('documents'), db.getAll('decks'), db.getAll('subjects')]);
   const docs = allDocs.filter((x) => KINDS.includes(x.kind));
-  const docSel = h('select', null, h('option', { value: '' }, t('ai_paste_instead')), docs.map((x) => h('option', { value: x.id, selected: !!doc && x.id === doc.id }, `${x.name} (${x.kind.toUpperCase()})`)));
+  const docSel = h('select', null, h('option', { value: '' }, t('ai_paste_instead')), apexSrcOptions(docs, doc && doc.id));
   const paste = h('textarea', { rows: 3, placeholder: t('ai_paste_ph') });
   const count = h('input', { type: 'number', min: 3, max: 60, value: kind === 'cards' ? 15 : 10 });
   const deckSel = h('select', null, h('option', { value: '' }, t('ai_new_deck')), decks.map((x) => h('option', { value: x.id, selected: x.id === deckId }, x.name)));
@@ -4667,7 +4676,7 @@ async function importQuestionsTxt(onDone) {
   ta.addEventListener('input', preview);
   const file = h('input', { type: 'file', accept: '.txt,text/plain', onchange: async (e) => { const f = e.target.files?.[0]; if (f) { ta.value = await f.text(); preview(); } } });
   const template = h('button', { class: 'btn ghost small', type: 'button', onclick: () => download(new Blob([QUESTIONS_TEMPLATE], { type: 'text/plain;charset=utf-8' }), 'apex27-questions-template.txt'), html: icon('download') + `<span>${L('تنزيل القالب', 'Download template')}</span>` });
-  const docsT = (await db.getAll('documents')).filter((d) => d.kind !== 'note'); const docSelT = h('select', null, h('option', { value: '' }, L('كل المصادر', 'All sources')), docsT.map((d) => h('option', { value: d.id }, d.name)));
+  const docsT = (await db.getAll('documents')).filter((d) => d.kind !== 'note'); const docSelT = h('select', null, h('option', { value: '' }, L('كل المصادر', 'All sources')), apexSrcOptions(docsT));
   modal({
     title: L('استيراد أسئلة من ملف TXT', 'Import questions from TXT'),
     wide: true,
@@ -13346,7 +13355,7 @@ Object.defineProperty(exports,'parseBackup',{enumerable:true,get:()=>parseBackup
 // Restore validates the whole file (structure + checksums + record shapes) BEFORE touching any data.
 const { validateRecord, DB_VERSION } = __r('js/database/schema.js');
 
-const FORMAT = 'fariss-backup'; const VERSION = 1; const APP_VERSION = '5.114';
+const FORMAT = 'fariss-backup'; const VERSION = 1; const APP_VERSION = '5.120';
 const SCOPES = {
   all: ['subjects', 'semesters', 'folders', 'documents', 'tasks', 'sessions', 'pomodoros', 'decks', 'cards', 'reviews', 'exams', 'questions', 'attempts', 'notes', 'lectures', 'recordings', 'topics', 'evidence', 'prefs', 'stats'],
   notes: ['notes'],

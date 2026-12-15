@@ -11,7 +11,11 @@ const SPEAK = 140, PART = 1600, RATE = 24000;
 const VOICES = ['Kore', 'Puck', 'Charon', 'Aoede', 'Fenrir', 'Leda', 'Zephyr', 'Orus'];
 const MODELS = ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const ACTIVE = new Set(), ABORTS = {};   // generation keeps running in the background when the student leaves the page
+const ACTIVE = new Set(), ABORTS = {};
+// Automatic retry after the daily limit: on by default, turned off by Stop, retried every 30 minutes while the app stays open.
+const AUTO_RETRY_MS = 30 * 60 * 1000; let retryTimer = null;
+const autoOn = () => { try { return localStorage.getItem('al_auto_retry') !== '0'; } catch (e) { return true; } };
+const setAuto = (v) => { try { localStorage.setItem('al_auto_retry', v ? '1' : '0'); } catch (e) { /* ignore */ } };   // generation keeps running in the background when the student leaves the page
 const todayKey = () => new Date().toISOString().slice(0, 10);
 function usage() { try { const u = JSON.parse(localStorage.getItem('al_tts_usage') || '{}'); return u.d === todayKey() ? u : { d: todayKey(), n: 0 }; } catch (e) { return { d: todayKey(), n: 0 }; } }
 function bumpUsage() { const u = usage(); u.n++; try { localStorage.setItem('al_tts_usage', JSON.stringify(u)); } catch (e) { /* ignore */ } }
@@ -227,7 +231,31 @@ async function ttsRun(jobs, ks, o) { // o: { signal, voice, voice2, onDone(job, 
 const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); };
 const fmtMin = (m) => (m >= 60 ? Math.floor(m / 60) + L(' س ', ' h ') + (m % 60 ? m % 60 + L(' د', ' m') : '') : m + L(' دقيقة', ' min'));
 // ---------- screens ----------
-function style() { if (!document.getElementById('al-css')) document.head.append(E('style', { id: 'al-css' }, css)); }
+const AL_CSS_V2 = `
+.card:has(#al-run),.card:has(#al-txt),.card:has(#al-tr){background:linear-gradient(180deg,#1b2747,#141e38);border:1px solid #2a3a66;border-radius:20px;padding:18px;box-shadow:0 12px 30px rgba(5,10,30,.35)}
+.card:has(#al-run) .mut{color:#9fb0d8;font-size:13px;line-height:1.7}
+.card:has(#al-run) .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#al-run,#al-preview,#al-stop{border-radius:14px;padding:12px 18px;min-height:44px;font-weight:700;font-size:15px;border:1px solid #3a4f8a;background:#1f2d55;color:#fff;cursor:pointer;transition:transform .15s,background .2s,opacity .2s}
+#al-run{background:linear-gradient(135deg,#8a6cf0,#6a4fd6);border-color:transparent;box-shadow:0 8px 20px rgba(118,86,214,.35)}
+#al-stop{background:#3a1f2b;border-color:#7a3a4f;color:#ffd6dd}
+#al-run:hover,#al-preview:hover,#al-stop:hover{transform:translateY(-1px)}
+#al-run:disabled,#al-preview:disabled,#al-stop:disabled{opacity:.5;cursor:not-allowed;transform:none}
+#al-quota{font-size:13px;line-height:1.8;color:#c8d3f0;background:#0f1a36;border:1px solid #223160;border-radius:14px;padding:12px 14px}
+#al-msg{font-size:13px;line-height:1.7;color:#ffd58a;background:#33280f;border:1px solid #5a4818;border-radius:14px;padding:10px 12px}
+#al-txt{background:#0f1a36;border:1px solid #223160;border-radius:16px;padding:16px;line-height:2;font-size:15px;color:#e8edff}
+#al-seek{width:100%;height:8px;accent-color:#8a6cf0;cursor:pointer}
+#al-time{font-variant-numeric:tabular-nums;color:#a9b6d9;font-size:13px}
+#al-rate,#al-trsearch,#al-noteinput,#al-limit{border-radius:12px;border:1px solid #2c3d6b;background:#0f1a36;color:#e8edff;padding:10px 12px;font:inherit}
+#al-prev,#al-play,#al-next{border-radius:14px;min-width:52px;min-height:48px;border:1px solid #2c3d6b;background:#1a2748;color:#fff;cursor:pointer;font-size:18px}
+#al-play{background:linear-gradient(135deg,#8a6cf0,#6a4fd6);border-color:transparent}
+.ch{border:1px solid #223160;border-radius:16px;background:#131d38;padding:12px 14px;transition:border-color .2s,background .2s}
+.ch:hover{border-color:#5a4fb0;background:#16213f}
+.ch .mut{color:#8fa0c9;font-size:12px;line-height:1.6}
+.ch button{border-radius:12px;min-width:40px;min-height:40px;border:1px solid #2c3d6b;background:#1a2748;color:#e8edff;cursor:pointer;transition:border-color .2s}
+.ch button:hover{border-color:#8a6cf0}
+.ch button:focus-visible,#al-run:focus-visible,#al-seek:focus-visible{outline:2px solid #b9a6ff;outline-offset:2px}
+`;
+function style() { if (!document.getElementById('al-css')) document.head.append(E('style', { id: 'al-css' }, css)); if (!document.getElementById('al-css-v2')) document.head.append(E('style', { id: 'al-css-v2' }, AL_CSS_V2)); }
 async function renderList(root) {
   style(); let list = (await P.all()); const q = { s: '', sort: 'new', lst: '', fav: false };
   const box = E('div', { style: 'display:flex;flex-direction:column;gap:12px' }); const down = (blob, n) => download(blob, n);
@@ -256,9 +284,35 @@ async function renderList(root) {
       E('label', { class: 'mut' }, E('input', { type: 'checkbox', onchange: (e) => { q.fav = e.target.checked; draw(); } }), ' ★')), box, bk));
   renderFilter(); draw(); return () => {};
 }
+// Shared-style source picker: searchable, sorted, cleaned names and a type badge per file.
+function alSrcPicker(docs, chosen, onChange) {
+  if (!document.getElementById('al-src-css')) {
+    const st = document.createElement('style'); st.id = 'al-src-css';
+    st.textContent = '.al-src{display:grid;gap:8px;margin-top:6px}.al-src-top{display:flex;gap:8px;align-items:center}.al-src-q{flex:1;padding:10px 12px;border-radius:12px;border:1px solid #2c3d6b;background:#0f1a36;color:inherit;font:inherit}.al-src-count{font-size:12px;opacity:.75;white-space:nowrap}.al-src-list{max-height:260px;overflow:auto;display:grid;gap:6px;padding:2px}.al-src-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:#0f1a36;border:1px solid #223160;cursor:pointer}.al-src-row:hover{border-color:#7656D6}.al-src-name{flex:1;font-size:14px;line-height:1.5}.al-src-kind{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;color:#fff;white-space:nowrap}.k-pdf{background:#e0557a}.k-pptx{background:#e08a2a}.k-docx{background:#3b82f6}.k-txt{background:#10b981}.k-other{background:#64748b}';
+    document.head.appendChild(st);
+  }
+  const clean = (n) => String(n || '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  const KIND = { pdf: ['PDF', 'k-pdf'], pptx: ['PPTX', 'k-pptx'], docx: ['DOCX', 'k-docx'], txt: ['TXT', 'k-txt'] };
+  const q = E('input', { type: 'search', class: 'al-src-q', placeholder: L('ابحث في مكتبتك', 'Search your library') });
+  const count = E('span', { class: 'al-src-count' });
+  const list = E('div', { class: 'al-src-list' });
+  const sorted = docs.slice().sort((a, b) => clean(a.name).localeCompare(clean(b.name)));
+  const showCount = () => { count.textContent = chosen.size ? chosen.size + ' ' + L('مختار', 'selected') : ''; };
+  const draw = () => {
+    list.innerHTML = ''; const term = q.value.trim().toLowerCase();
+    sorted.filter((d) => !term || clean(d.name).toLowerCase().includes(term)).forEach((d) => {
+      const k = KIND[d.kind] || [String(d.kind || 'file').toUpperCase(), 'k-other'];
+      const box = E('input', { type: 'checkbox', checked: chosen.has(d.id), onchange: (e) => { e.target.checked ? chosen.add(d.id) : chosen.delete(d.id); showCount(); onChange(); } });
+      list.append(E('label', { class: 'al-src-row' }, box, E('span', { class: 'al-src-name' }, clean(d.name)), E('span', { class: 'al-src-kind ' + k[1] }, k[0])));
+    });
+  };
+  q.oninput = draw; showCount(); draw();
+  return E('div', { class: 'al-src' }, E('div', { class: 'al-src-top' }, q, count), list);
+}
 async function renderNew(root, o) {
   style(); let docs = []; try { docs = (await DB.getAll('documents')).filter((d) => d.textCache && String(d.textCache).trim().length > 200); } catch (e) { /* ignore */ }
-  const chosen = new Set(o && o.params && o.params.doc ? [o.params.doc] : []); const est = E('div', { class: 'mut' });
+  const preset = window.__alPreset || []; window.__alPreset = null;
+  const chosen = new Set(o && o.params && o.params.doc ? [o.params.doc] : preset); const est = E('div', { class: 'mut' });
   const title = E('input', { id: 'al-title', placeholder: L('عنوان الشرح', 'Title') }), paste = E('textarea', { id: 'al-paste', placeholder: L('أو الصق النص هنا…', 'Or paste text here…') });
   const mins = E('input', { id: 'al-min', type: 'number', min: 5, max: 300, placeholder: L('تلقائي حسب المصدر', 'Automatic') });
   const lang = E('select', { id: 'al-lang' }, ...Object.keys(LANGS).map((k) => E('option', { value: k }, L(LANGS[k][0], LANGS[k][1]))));
@@ -295,7 +349,7 @@ async function renderNew(root, o) {
   } }, L('شرح منفصل لكل ملف (تباعاً)', 'Separate lecture per file (one after another)'));
   root.append(E('div', { class: 'al' }, E('h2', null, L('شرح صوتي جديد', 'New audio lecture')),
     E('div', { class: 'card' }, E('label', null, L('العنوان', 'Title'), title),
-      docs.length ? E('label', null, L('من مكتبتك', 'From your library'), E('div', { class: 'docs' }, ...docs.map((d) => E('label', { class: 'doc' }, E('input', { type: 'checkbox', checked: chosen.has(d.id), onchange: (e) => { e.target.checked ? chosen.add(d.id) : chosen.delete(d.id); upd(); } }), d.name)))) : null, paste, est),
+      docs.length ? E('label', null, L('من مكتبتك', 'From your library'), alSrcPicker(docs, chosen, upd)) : null, paste, est),
     E('div', { class: 'card' }, E('label', null, L('زمن الشرح بالدقائق (اتركه فارغاً ليُحسب من حجم المصدر)', 'Length in minutes (leave empty to size it from the source)'), mins), E('div', { class: 'row' }, E('label', null, L('اللغة', 'Language'), lang), E('label', null, L('الصوت', 'Voice'), voice)), E('div', { class: 'row' }, pf, pt), E('label', { class: 'doc' }, dlgC, L('وضع حوار بصوتين (مقدّم + ضيف)', 'Two-voice dialogue (host + guest)')), E('label', null, L('صوت الضيف', 'Guest voice'), voice2)),
     E('div', { class: 'card' }, E('div', { class: 'row' }, E('label', null, L('قالب', 'Template'), tpl), E('label', null, L('المستوى', 'Level'), level)), E('label', null, L('البرومبت (أسلوب الشرح) — عدّله كما تريد', 'Prompt (explanation style) — edit freely'), prompt), E('div', { class: 'row' }, savedSel, saveName, saveBtn)),
     go, docs.length > 1 ? batch : null, E('button', { onclick: () => appGo('audiolec') }, L('رجوع', 'Back')))); upd(); return () => {};
@@ -311,7 +365,7 @@ async function renderProject(root, id) {
   const quotaText = () => { const f = flat(); const need = f.length ? f.filter((x) => !x.ok).length : Math.ceil(p.minutes * SPEAK * 6 / PART); const u = usage().n, lim = ttsLimit(), nk = Math.max(1, gKeys().length); return L('طلبات الصوت المطلوبة: ', 'Audio requests needed: ') + need + L(' · استُعمل اليوم على هذا الجهاز: ', ' · used today on this device: ') + u + L(' · الحد اليومي لكل مفتاح (تقديري، غير مؤكد): ', ' · daily limit per key (estimate, unconfirmed): ') + lim + (need + u > lim * nk ? L(' ⚠ قد لا تكفي حصة اليوم؛ سيُستأنف لاحقاً.', ' ⚠ today\'s quota may not suffice; resume later.') : ''); };
   const paintProg = (msg) => { const t = totals(), N = p.chapters.length, pct = running || t.sc ? Math.round(((t.sc / N) * 0.4 + (t.parts ? (t.ok / t.parts) * 0.6 : 0)) * 100) : 0;
     prog.replaceChildren(...[E('b', null, p.title), E('div', { class: 'mut' }, `${fmtMin(p.minutes)} · ${L('نص', 'Script')} ${t.sc}/${N} · ${L('صوت', 'Audio')} ${t.ok}/${t.parts || '—'}`), E('div', { class: 'mut', id: 'al-quota' }, quotaText()), E('div', { class: 'bar' }, E('i', { style: 'width:' + pct + '%' })), (msg || keyMsg) ? E('div', { id: 'al-msg' }, msg || keyMsg) : null,
-      E('div', { class: 'row' }, (running || ACTIVE.has(id)) ? E('button', { id: 'al-stop', onclick: () => { const c2 = ABORTS[id] || ctl; if (c2) c2.abort(); } }, L('إيقاف', 'Stop')) : E('button', { class: 'pri', id: 'al-run', onclick: () => run() }, t.sc < N || t.ok < t.parts ? L('تابع التوليد', 'Continue') : L('أعد الصوت', 'Rebuild audio'), ''), (running || ACTIVE.has(id)) ? null : E('button', { id: 'al-preview', onclick: () => run({ only: 1 }) }, L('معاينة (جزء واحد)', 'Preview (1 part)')), E('label', { class: 'mut' }, L('حد الطلبات اليومي', 'Daily request limit'), E('input', { id: 'al-limit', type: 'number', min: 1, value: ttsLimit(), style: 'width:90px', onchange: (e) => { try { localStorage.setItem('al_tts_limit', String(Number(e.target.value) || 100)); } catch (e2) { /* ignore */ } paintProg(); } })), E('button', { onclick: exportWav }, L('تنزيل الصوت', 'Download audio')), E('button', { onclick: exportTxt }, L('تنزيل النص', 'Download text')), E('button', { onclick: () => appGo('audiolec') }, L('رجوع', 'Back')))].filter(Boolean)); };
+      E('div', { class: 'row' }, (running || ACTIVE.has(id)) ? E('button', { id: 'al-stop', onclick: () => { setAuto(false); clearTimeout(retryTimer); retryTimer = null; const c2 = ABORTS[id] || ctl; if (c2) c2.abort(); } }, L('إيقاف', 'Stop')) : E('button', { class: 'pri', id: 'al-run', onclick: () => run() }, t.sc < N || t.ok < t.parts ? L('تابع التوليد', 'Continue') : L('أعد الصوت', 'Rebuild audio'), ''), (running || ACTIVE.has(id)) ? null : E('button', { id: 'al-preview', onclick: () => run({ only: 1 }) }, L('معاينة (جزء واحد)', 'Preview (1 part)')), E('label', { class: 'mut' }, L('حد الطلبات اليومي', 'Daily request limit'), E('input', { id: 'al-limit', type: 'number', min: 1, value: ttsLimit(), style: 'width:90px', onchange: (e) => { try { localStorage.setItem('al_tts_limit', String(Number(e.target.value) || 100)); } catch (e2) { /* ignore */ } paintProg(); } })), E('button', { onclick: exportWav }, L('تنزيل الصوت', 'Download audio')), E('button', { onclick: exportTxt }, L('تنزيل النص', 'Download text')), E('button', { onclick: () => appGo('audiolec') }, L('رجوع', 'Back')))].filter(Boolean)); };
   const paintCh = () => { const f = flat(); chs.replaceChildren(...p.chapters.map((c, ci) => { const first = f.findIndex((x) => x.ci === ci), on = cur >= first && first >= 0 && f[cur] && f[cur].ci === ci; return E('div', { class: 'ch' + (on ? ' on' : '') }, E('span', null, (ci + 1) + '. ' + (c.title || L('لم يُكتب بعد', 'not written yet')) + (c.parts.length ? ` · ${c.parts.filter((x) => x.ok).length}/${c.parts.length} 🔊` : '')), E('span', { class: 'mut' }, c.parts.length ? mmss(c.parts.reduce((a, x) => a + pdur(x), 0)) : ''), c.parts.length ? E('button', { 'aria-label': 'play', onclick: () => { cur = first; playing = true; startPart(); } }, '▶') : null, c.script ? E('button', { id: 'al-edit-' + ci, title: L('تعديل النص', 'Edit text'), onclick: () => editCh(ci) }, '✏️') : null, c.script ? E('button', { id: 'al-regen-' + ci, title: L('إعادة كتابة الفصل', 'Rewrite chapter'), onclick: () => regenCh(ci, 'script') }, '🔄') : null, c.parts.length ? E('button', { id: 'al-regaud-' + ci, title: L('إعادة توليد صوت الفصل', 'Regenerate chapter audio'), onclick: () => regenCh(ci, 'audio') }, '🔊') : null); })); };
   const paintPl = () => { const f = flat(), it = f[cur]; pl.replaceChildren(E('div', { class: 'txt', id: 'al-txt' }, it ? it.t : L('لا يوجد نص بعد', 'No text yet')),
     E('input', { type: 'range', id: 'al-seek', min: 0, max: 1, value: 0, style: 'width:100%', 'aria-label': L('شريط التقدم', 'Seek'), oninput: () => { drag = true; const tm = document.getElementById('al-time'); if (tm) tm.textContent = mmss(Number(document.getElementById('al-seek').value)) + ' / ' + mmss(total()); }, onchange: () => { drag = false; seekAbs(Number(document.getElementById('al-seek').value)); } }), E('div', { class: 'mut', id: 'al-time', style: 'direction:ltr' }, '0:00 / 0:00'),
@@ -367,7 +421,7 @@ async function renderProject(root, id) {
   const exportTxt = () => download(new Blob([p.chapters.map((c, i) => (i + 1) + '. ' + c.title + '\n\n' + c.script).join('\n\n\n')], { type: 'text/plain;charset=utf-8' }), p.title + '.txt');
   const notifyDone = () => { const t = totals(); if (t.sc < p.chapters.length || t.ok < t.parts) return; toast(L('اكتمل الشرح الصوتي: ', 'Audio lecture finished: ') + p.title, 'ok'); try { if (window.Notification && Notification.permission === 'granted') new Notification(L('اكتمل الشرح الصوتي', 'Audio lecture ready'), { body: p.title, icon: 'icon-192.png' }); } catch (e) { /* ignore */ } };
   async function run(opts) {
-    opts = opts || {};
+    opts = opts || {}; setAuto(true);
     { const sc = await storageCheck(p.minutes); if (sc) { toast(sc, 'err'); return; } }
     if (running || ACTIVE.has(id)) { toast(L('التوليد جارٍ بالفعل (ربما في الخلفية).', 'Generation is already running (maybe in the background).'), 'err'); return; }
     if (!p.consent) { if (!(await askOk(L('سيُرسَل نص المصدر (على شكل مقاطع) إلى مزود الذكاء الاصطناعي الذي اخترته لكتابة الشرح، ثم نصوص الشرح إلى Gemini لتحويلها لصوت، بمفاتيحك أنت. هل توافق؟', 'The source text (in pieces) is sent to your chosen AI provider to write the script, then the script text to Gemini for voice, using your own keys. Do you agree?')))) return; p.consent = true; await save(); }
@@ -396,6 +450,7 @@ async function renderProject(root, id) {
         const st2 = res.stat, bad = res.keys.filter((k) => k.dead === 'invalid').map((k) => '…' + k.tail);
         if (bad.length) toast(L('تم تجاهل مفتاح غير صالح (لم يؤثر على الباقي): ', 'Ignored invalid key(s) (the others were not affected): ') + bad.join(', '), 'err');
         if (res.left && !sig.aborted && !st2.live) window.__alQueue = []; // nothing can run: do not start the next lecture
+        if (st2.quota && !sig.aborted && !st2.live && autoOn()) { clearTimeout(retryTimer); retryTimer = setTimeout(() => { retryTimer = null; if (!running && !ACTIVE.has(id) && autoOn()) run(); }, AUTO_RETRY_MS); toast(L('بلغت المفاتيح الحد اليومي. سأعيد المحاولة تلقائياً كل 30 دقيقة ما دام التطبيق مفتوحاً.', 'Keys are at the daily limit. I will retry every 30 minutes while the app stays open.'), 'err'); }
         if (res.left && !sig.aborted && !st2.live) toast(st2.quota ? L('بلغت المفاتيح الحد اليومي. اضغط «تابع التوليد» لاحقاً أو أضف مفتاحاً من مشروع آخر.', 'All keys hit the daily limit. Press Continue later or add a key from another project.') : L('لا يوجد مفتاح صالح للعمل. تحقق من المفاتيح في إعدادات الذكاء الاصطناعي.', 'No usable key left. Check the keys in the AI settings.'), 'err');
         else if (res.failed && !sig.aborted) toast(L('تعذّر ' + res.failed + ' جزء من الصوت، والأجزاء الناجحة محفوظة: ', res.failed + ' audio part(s) failed; successful parts are saved: ') + res.lastErr, 'err');
         else if (opts.only && !sig.aborted) toast(L('المعاينة جاهزة: اضغط ▶ للاستماع قبل صرف باقي الحصة.', 'Preview ready: press ▶ before spending the rest of the quota.'), 'ok');
@@ -404,7 +459,7 @@ async function renderProject(root, id) {
     finally { running = false; ACTIVE.delete(id); delete ABORTS[id]; try { if (wl) wl.release(); } catch (e) { /* ignore */ } wl = null; paintProg(sig.aborted ? L('أُوقف. التقدم محفوظ.', 'Stopped. Progress is saved.') : ''); paintCh(); paintPl(); paintTr(); if (!sig.aborted && !opts.only) notifyDone(); }
     { const nx = (window.__alQueue || [])[0]; if (nx && !ctl.signal.aborted) { window.__alQueue.shift(); window.__alAuto = nx; toast(L('بدأ الشرح التالي في الطابور', 'Starting the next lecture in the queue'), 'ok'); appGo('audiolec/' + nx); } else if (ctl.signal.aborted) window.__alQueue = []; }
   }
-  let wasBg = false; const poll = setInterval(async () => { const act = ACTIVE.has(id); if (running || (!act && !wasBg)) return; wasBg = act; try { const f = await P.get(id); if (f) { Object.assign(p, f); paintProg(act ? L('التوليد مستمر في الخلفية…', 'Running in the background…') : ''); paintCh(); paintPl(); paintTr(); } } catch (e) { /* ignore */ } }, 3000);
+  let wasBg = false, lastSnap = ''; const poll = setInterval(async () => { if (document.hidden) return; const act = ACTIVE.has(id); if (running || (!act && !wasBg)) return; wasBg = act; try { const f = await P.get(id); if (f) { Object.assign(p, f); const snap = JSON.stringify((p.chapters || []).map((c) => ({ t: c.title, s: !!c.sc, ok: (c.parts || []).map((x) => !!x.ok) }))); if (snap === lastSnap) return; lastSnap = snap; paintProg(act ? L('التوليد مستمر في الخلفية…', 'Running in the background…') : ''); paintCh(); paintPl(); paintTr(); } } catch (e) { /* ignore */ } }, 4000);
   // ---- v5.112: synchronized transcript (per audio part), search, notes/bookmarks, questions ----
   const trCard = E('div', { class: 'card', id: 'al-tr' }); const notesKey = 'al_notes_' + id; let notes = []; try { notes = JSON.parse(localStorage.getItem(notesKey) || '[]'); } catch (e) { notes = []; }
   const saveNotes = () => { try { localStorage.setItem(notesKey, JSON.stringify(notes)); } catch (e) { /* ignore */ } };
