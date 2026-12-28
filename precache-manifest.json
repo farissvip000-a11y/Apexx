@@ -218,9 +218,9 @@
  },
  {
   "u": "./apex-anatomy-studio.js",
-  "h": "3569bf58f42f3465f6fd1bb8e8266a7ca3ffc4ac0e656a7d738f134308feb2fa",
-  "s": 72986,
-  "gz": 20332,
+  "h": "5ebc067baa15d1c3a1bcc7c4b5868607c3be5bbfe550e8d1ca772b4c49f7d977",
+  "s": 79532,
+  "gz": 22053,
   "g": "critical"
  },
  {
@@ -316,9 +316,9 @@
  },
  {
   "u": "./apex-vt.js",
-  "h": "8d3b048b662577b90ed760d5fd467bedc3c35628cb24d648e7fcc2cccce40cec",
-  "s": 588769,
-  "gz": 185758,
+  "h": "12c18fc901c2b89eebe14472f5d5e09245f5908c92c4622689d5d42620edc982",
+  "s": 590648,
+  "gz": 186417,
   "g": "critical"
  },
  {
@@ -1026,6 +1026,62 @@
   "h": "0c2590ee42c6fab8ac7c1acc57d56118d037bb947c76776f6bf159e7991a2536",
   "s": 292604,
   "gz": 196430,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/endocrine-lod1.glb",
+  "h": "d5311a035caae7f62994a5d3ed22dd0a5dbd4d0a80de2f721f605f95c68d153e",
+  "s": 84860,
+  "gz": 61967,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/endocrine.glb",
+  "h": "a0bd4056afd1fa70e8cc71ab368ca1fd101875dbed2d9cbf45490434a287887d",
+  "s": 141804,
+  "gz": 98797,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/muscles-head-lod1.glb",
+  "h": "c0cf8d17a19213e56211a56367fa021c68f8bab73697635ccee8c0ceb3cfe8ec",
+  "s": 160580,
+  "gz": 103763,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/muscles-head.glb",
+  "h": "dc4251aa37310bb0fc1b5645a7f566c8594a826b582d35db5ec278985fcdbcf7",
+  "s": 321176,
+  "gz": 225178,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/muscles-trunk-lod1.glb",
+  "h": "46beb6e9da756c1c5f74b306915359d73431f3e1751347b8c14413bea4024b8a",
+  "s": 398280,
+  "gz": 283726,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/muscles-trunk.glb",
+  "h": "ca3ddf094b6d8795ddb6d6a203e492df355f8064ff1f58ce4159275a57864240",
+  "s": 577044,
+  "gz": 427657,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/sensory-lod1.glb",
+  "h": "539d919c454c248c4a9544d37019e1839333dc18f00328612a7b91ae90a038d3",
+  "s": 183552,
+  "gz": 123769,
+  "g": "anatomy"
+ },
+ {
+  "u": "./anatomy/sensory.glb",
+  "h": "524a7eda49a2721b292a4604f29867a800a018e2ceb3061d538b54abf96c1aa2",
+  "s": 358680,
+  "gz": 252146,
   "g": "anatomy"
  }
 ]
