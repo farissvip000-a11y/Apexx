@@ -1,0 +1,1308 @@
+/* APEX 27 — Design System (round 1, 2026-12-19)
+   Spec: CHATGPT-APEX-DESIGN-PROMPT.md. Loaded last in <head>; overrides legacy
+   component styles by cascade order + specificity. Tokens are mirrored in
+   index.html :root for first paint. Offline-safe: local font stack only. */
+
+/* ---------- tokens ---------- */
+:root{
+  --ds-primary:#6948CC; --ds-primary-hover:#5838B5; --ds-primary-soft:#EFEAFB;
+  --ds-navy:#25334A; --ds-success:#16A68A; --ds-success-strong:#0E7C66;
+  --ds-warning:#E7A23B; --ds-danger:#D9535D; --ds-danger-strong:#C23B47;
+  --ds-bg:#F5F6FA; --ds-surface:#FFFFFF; --ds-surface-2:#EEF1F7;
+  --ds-border:#E3E7EF; --ds-text:#25334A; --ds-text-2:#5F6E84; /* AA-darkened derivative of spec #78859A (3.9:1 -> 5.0:1) */
+  --ds-on-primary:#FFFFFF; --ds-focus:#6948CC;
+  --ds-sp-1:4px; --ds-sp-2:8px; --ds-sp-3:12px; --ds-sp-4:16px; --ds-sp-5:24px; --ds-sp-6:32px;
+  --ds-r-sm:12px; --ds-r:16px; --ds-r-lg:18px;
+  --ds-font:"IBM Plex Sans Arabic","Noto Sans Arabic","Noto Naskh Arabic",system-ui,-apple-system,"Segoe UI",Roboto,Tahoma,sans-serif;
+  --ds-fs-base:15.5px; --ds-fs-small:13.5px; --ds-fs-card:18px; --ds-fs-page:26px;
+  --ds-t:180ms ease; --ds-t-fast:150ms ease;
+  --ds-shadow:0 1px 2px rgba(37,51,74,.06),0 6px 20px rgba(37,51,74,.07);
+  --ds-shadow-lg:0 12px 40px rgba(37,51,74,.16);
+  --ds-touch:48px;
+  /* map legacy vars onto the system so untouched components inherit it */
+  --navy:var(--ds-navy); --navy2:#31445F; --purple:var(--ds-primary); --purple-l:var(--ds-primary-soft);
+  --bg:var(--ds-bg); --surface:var(--ds-surface); --surface2:var(--ds-surface-2); --border:var(--ds-border);
+  --ok:var(--ds-success-strong); --warn:var(--ds-warning); --err:var(--ds-danger-strong);
+  --text:var(--ds-text); --text2:var(--ds-text-2);
+  --accent:var(--ds-primary); --accent-soft:var(--ds-primary-soft); --on-accent:var(--ds-on-primary);
+  --r:var(--ds-r); --r-sm:var(--ds-r-sm); --font:var(--ds-font);
+  --shadow:var(--ds-shadow); --shadow-lg:var(--ds-shadow-lg);
+}
+:root[data-theme="dark"]{
+  --ds-primary:#9B82F0; --ds-primary-hover:#AC96F5; --ds-primary-soft:#2A2350;
+  --ds-navy:#EDF1FA; --ds-success:#2CC3A2; --ds-success-strong:#2CC3A2;
+  --ds-warning:#F0B45C; --ds-danger:#E87A83; --ds-danger-strong:#E87A83;
+  --ds-bg:#0F1524; --ds-surface:#182238; --ds-surface-2:#1F2C49;
+  --ds-border:#2B3A5C; --ds-text:#EDF1FA; --ds-text-2:#A9B7D1;
+  --ds-on-primary:#171030; --ds-focus:#B79CFF;
+  --ds-shadow:0 1px 2px rgba(0,0,0,.4),0 6px 20px rgba(0,0,0,.3);
+  --ds-shadow-lg:0 12px 40px rgba(0,0,0,.55);
+  --navy2:#1F2C49;
+}
+
+/* ---------- base / typography ---------- */
+body{font-family:var(--ds-font);font-size:var(--ds-fs-base);line-height:1.55;background:var(--ds-bg);color:var(--ds-text)}
+h1{font-size:var(--ds-fs-page);font-weight:800;line-height:1.3}
+h2{font-size:20px;font-weight:700}
+h3{font-size:var(--ds-fs-card);font-weight:700}
+.small{font-size:var(--ds-fs-small)}
+.muted{color:var(--ds-text-2)}
+/* bidi safety for mixed Arabic / English / numbers */
+.selectable,.doc-body,.q-opt,.fc-card,.t-title,b,td,p{unicode-bidi:plaintext}
+.timer,.stat b,.qnum button,.xcd-n,.cal .n{font-variant-numeric:tabular-nums}
+.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+b,.bold{overflow-wrap:break-word}
+#view{max-width:1100px}
+#main{padding:24px 24px 40px}
+@media(max-width:900px){#main{padding:16px 16px 24px}}
+@media(max-width:360px){#main{padding:12px 12px 20px} h1{font-size:22px}}
+
+/* visible focus everywhere (WCAG 2.2 AA) */
+:focus-visible{outline:3px solid var(--ds-focus);outline-offset:2px;border-radius:6px}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--ds-focus);outline-offset:2px}
+input:focus,select:focus,textarea:focus{border-color:var(--ds-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--ds-primary) 25%,transparent)}
+
+/* ---------- buttons: ONE primary per work-area ---------- */
+.btn,.btn-primary{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:50px;padding:12px 20px;border-radius:14px;border:1.5px solid transparent;
+  font-size:15.5px;font-weight:700;line-height:1.25;white-space:normal;text-align:center;
+  background:var(--ds-primary);color:var(--ds-on-primary);
+  transition:background var(--ds-t),transform var(--ds-t-fast),filter var(--ds-t);
+}
+.btn:hover,.btn-primary:hover{background:var(--ds-primary-hover);filter:none}
+.btn:active{transform:scale(.98)}
+.btn .ic,.btn-primary .ic{width:20px;height:20px}
+.btn.secondary{background:var(--ds-primary-soft);color:var(--ds-primary);border-color:transparent}
+:root[data-theme="dark"] .btn.secondary{color:var(--ds-primary)}
+.btn.secondary:hover{background:color-mix(in srgb,var(--ds-primary) 18%,var(--ds-surface))}
+.btn.ghost{background:transparent;color:var(--ds-text);border-color:var(--ds-border)}
+.btn.ghost:hover{background:var(--ds-surface-2)}
+.btn.ok{background:var(--ds-success-strong);color:#fff}
+.btn.danger{background:var(--ds-danger-strong);color:#fff}
+.btn.small{min-height:48px;padding:8px 14px;font-size:14px;border-radius:12px}
+.btn.icon{width:48px;height:48px;min-height:48px;padding:0;flex:none}
+.btn.small.icon{width:48px;height:48px;min-height:48px;padding:0}
+.btn.tertiary,.btn-text{background:transparent;border-color:transparent;color:var(--ds-primary);min-height:48px;padding:8px 10px}
+.btn.tertiary:hover,.btn-text:hover{background:var(--ds-primary-soft)}
+.btn:disabled,.btn[disabled]{opacity:.55;cursor:not-allowed;transform:none}
+.btn.is-loading{pointer-events:none;opacity:.85}
+.btn.is-loading::after{content:"";width:18px;height:18px;flex:none;border-radius:50%;border:2.5px solid currentColor;border-top-color:transparent;animation:ds-spin .7s linear infinite}
+@keyframes ds-spin{to{transform:rotate(360deg)}}
+.btn-card{min-height:48px;width:100%} /* card-level start action */
+.btn-block{width:100%}
+
+/* overflow (three-dot) trigger + menu */
+.ds-overflow-btn{width:48px;height:48px;min-height:48px;padding:0;border-radius:12px;background:transparent;border:1.5px solid transparent;color:var(--ds-text-2);display:inline-grid;place-items:center;flex:none}
+.ds-overflow-btn:hover{background:var(--ds-surface-2);color:var(--ds-text)}
+.ds-menu-item{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:12px 14px;border-radius:12px;text-align:start;font-weight:600;color:var(--ds-text)}
+.ds-menu-item:hover{background:var(--ds-surface-2)}
+.ds-menu-item.danger{color:var(--ds-danger-strong)}
+.ds-menu-item .ic{color:var(--ds-text-2);flex:none}
+.ds-menu-item.danger .ic{color:var(--ds-danger-strong)}
+
+/* segmented control (replaces loose chips/tabs for view switching) */
+.tabs,.ds-segmented{display:flex;gap:4px;background:var(--ds-surface-2);padding:4px;border-radius:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar,.ds-segmented::-webkit-scrollbar{display:none}
+.tab,.ds-seg-item{flex:1 0 auto;min-height:48px;padding:10px 16px;border-radius:11px;font-weight:700;color:var(--ds-text-2);white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.tab.active,.ds-seg-item[aria-selected="true"]{background:var(--ds-surface);color:var(--ds-primary);box-shadow:var(--ds-shadow)}
+.seg{display:flex;gap:4px;background:var(--ds-surface-2);padding:4px;border-radius:14px;flex-wrap:wrap}
+.seg .chip{min-height:48px;padding:10px 16px;border-radius:11px;background:transparent;color:var(--ds-text-2);font-size:14px}
+.seg .chip.sel{background:var(--ds-surface);color:var(--ds-primary);box-shadow:var(--ds-shadow)}
+.chip{min-height:48px;padding:8px 14px;font-size:13.5px}
+.chip.ok{color:var(--ds-success-strong)}
+.chip.err{color:var(--ds-danger-strong)}
+.chip.warn{color:#8A5A12;background:color-mix(in srgb,var(--ds-warning) 22%,transparent)}
+:root[data-theme="dark"] .chip.warn{color:var(--ds-warning)}
+
+/* ---------- layout components ---------- */
+.page-head{display:flex;align-items:flex-start;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+.page-head .grow{flex:1 1 200px;min-width:0}
+.page-head h1{overflow-wrap:anywhere}
+.page-head .sub{color:var(--ds-text-2);margin-top:4px}
+.ds-section-head{display:flex;align-items:center;gap:10px;margin:24px 0 12px}
+.ds-section-head h2{font-size:18px}
+.card{background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:var(--ds-r);box-shadow:var(--ds-shadow);padding:20px}
+a.card:hover,.card.click:hover{transform:none;box-shadow:var(--ds-shadow-lg)}
+.card-title{margin-bottom:12px}
+.card-title h3{font-size:var(--ds-fs-card)}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.toolbar input[type=search]{flex:1 1 200px;max-width:none;min-height:48px}
+input,select,textarea{min-height:48px;border-radius:12px;border:1.5px solid var(--ds-border);background:var(--ds-surface);color:var(--ds-text);padding:11px 14px;font-size:15.5px}
+input[type=checkbox],input[type=radio]{width:24px;height:24px;min-height:0}
+label.row{min-height:48px;align-items:center;gap:10px;cursor:pointer}
+.progress{height:8px;background:var(--ds-surface-2);border-radius:99px;overflow:hidden}
+.progress>i{background:var(--ds-primary);transition:width var(--ds-t)}
+.progress.ok>i{background:var(--ds-success)}
+.banner{border-radius:var(--ds-r-sm);padding:14px 16px;background:var(--ds-primary-soft);color:var(--ds-text)}
+.banner.warn{background:color-mix(in srgb,var(--ds-warning) 18%,var(--ds-surface))}
+.banner.err{background:color-mix(in srgb,var(--ds-danger) 14%,var(--ds-surface))}
+
+/* empty / error / skeleton states */
+.empty{text-align:center;padding:36px 16px;color:var(--ds-text-2)}
+.empty img{width:160px;max-width:60%;margin-bottom:12px}
+.ds-error{text-align:center;padding:32px 16px;color:var(--ds-text-2)}
+.ds-skeleton{display:grid;gap:12px}
+.ds-skel{border-radius:var(--ds-r);background:linear-gradient(100deg,var(--ds-surface-2) 40%,color-mix(in srgb,var(--ds-surface-2) 55%,var(--ds-surface)) 50%,var(--ds-surface-2) 60%);background-size:200% 100%;animation:ds-shimmer 1.2s ease-in-out infinite;min-height:72px}
+@keyframes ds-shimmer{to{background-position:-200% 0}}
+
+/* modal = dialog on desktop, bottom sheet on phones */
+.modal{border-radius:20px;padding:24px;background:var(--ds-surface);color:var(--ds-text)}
+.modal .actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.modal .actions .btn{min-height:48px}
+@media(max-width:640px){
+  .modal-back{align-items:end;padding:0}
+  .modal{width:100%;border-radius:20px 20px 0 0;max-height:88dvh;padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+  .modal .actions .btn{flex:1}
+}
+.toast{background:var(--ds-navy);color:#fff;border-radius:14px;padding:13px 20px;box-shadow:var(--ds-shadow-lg)}
+:root[data-theme="dark"] .toast{background:var(--ds-surface-2);color:var(--ds-text)}
+.toast.err{background:var(--ds-danger-strong);color:#fff}
+.toast.ok{background:var(--ds-success-strong);color:#fff}
+
+/* bottom nav + sidebar */
+#bottomnav{background:var(--ds-surface);border-top:1px solid var(--ds-border)}
+#bottomnav button{min-height:56px;font-size:12px;color:var(--ds-text-2);padding:6px 2px}
+#bottomnav button.active{color:var(--ds-primary)}
+.nav-item{min-height:48px;border-radius:12px}
+#sidebar{background:var(--ds-navy);color:#C7D2EE}
+:root[data-theme="dark"] #sidebar{background:#0A1020}
+
+/* ---------- home ---------- */
+.hero{background:var(--ds-navy);color:#fff;border-radius:20px;padding:24px;box-shadow:var(--ds-shadow-lg);margin-bottom:20px}
+:root[data-theme="dark"] .hero{background:var(--ds-surface-2)}
+.hero .btn-primary{background:#fff;color:var(--ds-navy)}
+.hero .btn-primary:hover{background:var(--ds-primary-soft)}
+.hero .btn.ghost{color:#fff;border-color:rgba(255,255,255,.45)}
+:root[data-theme="dark"] .hero .btn-primary{background:var(--ds-primary);color:var(--ds-on-primary)}
+.dash{gap:16px}
+.dash-sec{font-size:15px;color:var(--ds-text-2);margin:12px 2px -4px}
+.xcd{border-radius:var(--ds-r)}
+.xcd.big{background:var(--ds-navy)}
+.xcd .btn{width:auto}
+
+/* ---------- library ---------- */
+.tile .fav,.tile .aibtn{width:48px;height:48px}
+.tile .body{padding:14px}
+.list-item{min-height:52px;border-radius:12px}
+.crumbs button{min-height:48px;padding:8px 6px;color:var(--ds-primary);font-weight:700}
+.cover{height:96px}
+.grid.auto{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+@media(max-width:360px){.grid.auto{grid-template-columns:minmax(0,1fr)}}
+
+/* ---------- flashcards ---------- */
+.fc-card{border-radius:20px;min-height:300px;padding:28px 24px;font-size:1.55rem;box-shadow:var(--ds-shadow-lg);transition:transform 190ms ease,opacity 190ms ease}
+.fc-card.flip-in{animation:ds-flip 190ms ease}
+@keyframes ds-flip{from{transform:rotateX(14deg);opacity:.4}to{transform:none;opacity:1}}
+.rate{gap:10px}
+.rate button{min-height:60px;border-radius:14px;font-size:16px;padding:12px 6px}
+.rate .again{background:var(--ds-danger-strong)}
+.rate .hard{background:var(--ds-warning);color:#3A2A08}
+.rate .good{background:var(--ds-success-strong)}
+.rate .easy{background:var(--ds-primary)}
+@media(max-width:600px){.rate{grid-template-columns:repeat(2,minmax(0,1fr))} .rate button{min-height:56px}}
+.deck-row{min-height:64px;padding:12px 14px}
+.counts span{min-width:28px;text-align:center}
+
+/* ---------- exams ---------- */
+.q-opt{min-height:56px;padding:15px 16px;border-radius:14px;border:2px solid var(--ds-border);font-size:16px}
+.q-opt.sel{border-color:var(--ds-primary);background:var(--ds-primary-soft)}
+.q-opt.right{border-color:var(--ds-success-strong)}
+.q-opt.wrong{border-color:var(--ds-danger-strong)}
+.qnum button{width:48px;height:48px;border-radius:11px;background:var(--ds-surface-2);font-weight:700}
+.qnum button.cur{background:var(--ds-primary);color:var(--ds-on-primary)}
+.qnum button.ans{outline:2px solid var(--ds-success-strong)}
+.ds-exam-bar{position:sticky;top:0;z-index:5;background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:var(--ds-r);padding:12px 16px;margin-bottom:16px;box-shadow:var(--ds-shadow)}
+.ds-exam-nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px}
+.ds-exam-nav .btn{min-height:48px}
+
+/* ---------- planner ---------- */
+.task{border-radius:14px;padding:14px}
+.cal .day{min-height:88px;border-radius:12px}
+.cal .day.today{border:2px solid var(--ds-primary)}
+.week .col{border-radius:14px}
+.exam-row,.plan-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* ---------- anatomy chrome (engine untouched) ---------- */
+.an-chip{min-height:48px;padding:11px 16px;border-radius:99px;border:1.5px solid var(--ds-border);background:var(--ds-surface);color:var(--ds-text);font-size:14.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.an-chip[aria-pressed=true]{background:var(--ds-primary);color:var(--ds-on-primary);border-color:var(--ds-primary)}
+.an-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.an-act button,.an-views button{min-height:48px;padding:11px 16px;border-radius:12px;border:1.5px solid var(--ds-border);background:var(--ds-surface);color:var(--ds-text);font-weight:600}
+.an-act .pri,.an-act button.pri{background:var(--ds-primary);color:var(--ds-on-primary);border-color:transparent}
+.an-row{min-height:52px}
+
+/* ---------- audio lecture (.al) ---------- */
+.al button{min-height:48px;border-radius:12px;padding:11px 16px;font-weight:600}
+.al button.pri{background:var(--ds-primary);color:var(--ds-on-primary);border-color:transparent;min-height:50px}
+.al #al-play{width:64px;height:64px;border-radius:50%;font-size:24px}
+.al .ch button{min-width:48px;min-height:48px}
+.al .ds-player-bar{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+
+/* ---------- video translator (.vt / generic player chrome) ---------- */
+.vt button,.vt-player button{min-height:48px;border-radius:12px}
+.vt .pri,.vt button.pri{background:var(--ds-primary);color:var(--ds-on-primary)}
+
+/* ---------- social (.asx) ---------- */
+.asx-btn{min-height:48px;border-radius:12px;padding:11px 16px;font-weight:700}
+.asx-btn.gold{background:var(--ds-warning);color:#3A2A08}
+.asx-short{min-height:64px;border-radius:16px}
+.asx-short[disabled]{opacity:.6}
+
+/* ---------- settings ---------- */
+.ds-danger-zone{border:1.5px solid color-mix(in srgb,var(--ds-danger) 45%,var(--ds-border));border-radius:var(--ds-r);padding:20px;background:color-mix(in srgb,var(--ds-danger) 5%,var(--ds-surface))}
+.ds-danger-zone h3{color:var(--ds-danger-strong)}
+table.t th,table.t td{padding:11px 12px}
+
+/* ---------- responsive / 200% zoom guards ---------- */
+@media(max-width:600px){
+  .grid.cols-2,.grid.cols-3,.grid.cols-4{grid-template-columns:minmax(0,1fr)}
+  .card{padding:16px}
+  .page-head .btn{flex:1 1 auto}
+  .page-head .ds-overflow-btn{flex:none}
+  .toolbar>*{min-width:0}
+  .row>*{min-width:0}
+}
+@media(max-width:320px){
+  .btn{padding:12px 14px}
+  .rate{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cal .day{min-height:56px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.tile .fav-badge{position:absolute;top:8px;inset-inline-end:8px;width:32px;height:32px;border-radius:99px;background:var(--ds-warning);color:#3A2A08;display:grid;place-items:center;pointer-events:none}
+.tile .fav-badge .ic{width:18px;height:18px}
+.tile{position:relative}
+
+/* overflow dropdowns (audio / video modules) */
+.al-menu-pop,.vt-menu-pop{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:60;min-width:220px;background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:14px;box-shadow:var(--ds-shadow-lg);padding:6px;display:flex;flex-direction:column}
+.al-menu-pop[hidden],.vt-menu-pop[hidden]{display:none}
+.al-menu-item,.vt-menu-item{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:11px 12px;border-radius:10px;border:0;background:transparent;color:var(--ds-text);font:inherit;font-weight:600;text-align:start;cursor:pointer}
+.al-menu-item:hover,.vt-menu-item:hover{background:var(--ds-surface-2)}
+.al-menu-item.dng,.vt-menu-item.dng{color:var(--ds-danger-strong)}
+.al .row{flex-wrap:wrap}
+/* video translator target sizes + primary play */
+.vt-b{min-height:48px;padding:11px 16px;border-radius:12px;font-size:15px}
+.vt-b.sm{min-height:48px;padding:9px 13px;font-size:14px}
+.vt-b.pri{background:var(--ds-primary);color:var(--ds-on-primary);border-color:transparent}
+.vt-b.dng{background:var(--ds-danger-strong)}
+.vt-ctl .vt-b{min-height:48px;min-width:48px}
+.vt-ctl .vt-b.p{width:56px;height:56px;border-radius:50%;background:var(--ds-primary);color:var(--ds-on-primary);font-size:20px}
+.vt-tabs .vt-b,.vt-tools .vt-b{min-height:48px}
+.vt-card{border-radius:var(--ds-r);padding:16px}
+.vt-ts{min-height:48px;padding:10px 8px}
+.ds-check{display:grid;place-items:center;width:48px;height:48px;flex:none;cursor:pointer;border-radius:12px}
+.ds-check input[type=checkbox]{width:26px;height:26px;margin:0}
+input[type=checkbox],input[type=radio]{width:26px;height:26px}
+#app,#main,#bottomnav,#view{min-width:0}
+#bottomnav button{min-width:0;overflow:hidden}
+#bottomnav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+#toasts{max-width:100vw}
+
+/* ---------- round 2: 48px touch-target enforcement (WCAG 2.5.8 / spec phase 1) ----------
+   Module style strings injected at runtime (video/audio) can win the
+   cascade by document order, so the minimums below use !important on size only. */
+button,[role="button"],summary,.btn,.tab,.ds-seg-item,.chip,.seg .chip,.ds-menu-item,.al-menu-item,.vt-menu-item,
+.vt-b,.lw-b,.vp-btn,.axv-ib,.axc-ib,.rd-b,.qnum button,.pdf-hlc,.vp-col{
+  min-height:48px!important;
+}
+button,[role="button"],summary,.tab,.ds-seg-item,.chip,.vt-b,.lw-b,.vp-btn,.qnum button,.pdf-hlc,.vp-col{
+  min-width:48px!important;
+}
+.btn.icon,.btn.small.icon,.ds-overflow-btn,.axv-ib,.axc-ib,.rd-b,.tile .fav,.tile .aibtn{
+  width:48px!important;height:48px!important;min-width:48px!important;min-height:48px!important;
+}
+input:not([type="checkbox"]):not([type="radio"]),select,textarea{min-height:48px!important}
+input[type="range"]{height:48px!important}
+label.row,.ds-check{min-height:48px!important}
+/* text zoom 200% guard: never clip interactive labels */
+button,.btn,.tab,.chip{overflow-wrap:anywhere}
+
+/* ---------- design slice 2026-12-19: 5-destination nav, safe areas, grouped More ---------- */
+:root{--ds-canvas:var(--ds-bg);--ds-surface-raised:var(--ds-surface);--ds-info:#2563EB;--ds-safe-bottom:calc(132px + env(safe-area-inset-bottom))}
+#main{padding-bottom:var(--ds-safe-bottom)}
+#bottomnav button{flex:1 1 0;min-width:0;min-height:56px}
+#bottomnav button span{white-space:nowrap;overflow:visible;text-overflow:clip}
+.more-groups{display:grid;gap:20px}
+.more-group-title{font-size:14px;color:var(--ds-text-2);margin:0 0 8px}
+.more-row{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 12px;border:0;border-bottom:1px solid var(--ds-border);background:transparent;color:var(--ds-text);font:inherit;font-weight:700;text-align:start;cursor:pointer}
+.more-row:last-child{border-bottom:0}
+.more-row:hover{background:var(--ds-surface-2)}
+.empty{padding:32px 20px;text-align:center}
+.empty .btn{min-height:48px}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+
+/* ---------- design slice 2: reusable states + dense-screen guards ----------
+   Append-only layer. State colours are text-safe on --ds-surface in both
+   themes (verified in tests/design-slice.test.mjs): light success/danger/
+   warning/info/offline >= 5.1:1, dark >= 5.6:1, secondary text >= 4.58:1. */
+:root{
+  --ds-state-success:var(--ds-success-strong); --ds-state-error:var(--ds-danger-strong);
+  --ds-state-warning:#8A5A12; --ds-state-info:#1D4ED8; --ds-state-offline:#475569;
+  --ds-state-empty:var(--ds-text-2);
+  --ds-nav-h:56px; --ds-fab-clear:calc(136px + env(safe-area-inset-bottom));
+  --ds-safe-bottom:var(--ds-fab-clear);
+}
+:root[data-theme="dark"]{
+  --ds-state-warning:var(--ds-warning); --ds-state-info:#93C5FD; --ds-state-offline:#CBD5E1;
+}
+@media(max-width:900px){
+  /* bottom nav (56) + Zolai FAB / floating timer stacked above it */
+  :root{--ds-fab-clear:calc(172px + env(safe-area-inset-bottom))}
+}
+
+/* no page-level horizontal scroll; internal scrollers (tabs/tables) opt in */
+*,*::before,*::after{box-sizing:border-box}
+html,body{max-width:100%;overflow-x:clip}
+#app,#main,#view{min-width:0;max-width:100%}
+#main{scroll-padding-bottom:var(--ds-safe-bottom);scroll-padding-top:calc(12px + env(safe-area-inset-top))}
+img,video,canvas,iframe,svg{max-width:100%}
+img,video{height:auto}
+pre{max-width:100%;overflow:auto;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere}
+h1,h2,h3,h4,.card-title,.t-title,.more-row,.list-item b{overflow-wrap:break-word;min-width:0}
+p,li,td,th,label{overflow-wrap:break-word}
+
+/* dense screens: nothing forces its container wider than the viewport */
+.grid>*,.dash>*,.split>*,.week>*,.cal>*{min-width:0}
+.row{flex-wrap:wrap;min-width:0}
+.row>*{min-width:0}
+.card,.tile,.task,.list-item,.banner,.modal,.ds-state{max-width:100%;min-width:0}
+.list-item{flex-wrap:wrap}
+.list-item .grow,.more-row .grow{flex:1 1 140px;min-width:0}
+.toolbar>*{min-width:0;max-width:100%}
+button,.btn{max-width:100%}
+input,select,textarea{max-width:100%;min-width:0;font-size:max(16px,1rem)}
+.field>input,.field>select,.field>textarea{width:100%}
+textarea{resize:vertical}
+select{text-overflow:ellipsis}
+.tabs,.ds-segmented{max-width:100%;overscroll-behavior-inline:contain;scroll-padding-inline:8px}
+.tab,.ds-seg-item{scroll-margin-inline:8px}
+.seg{max-width:100%}
+.chip{max-width:100%;overflow-wrap:anywhere;text-align:center}
+.qnum{max-width:100%}
+.cal .day{min-width:0;overflow-wrap:anywhere}
+.stat b{overflow-wrap:anywhere}
+
+/* tables scroll inside their own region, never the page */
+.ds-table-wrap,.table-wrap{display:block;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch;border-radius:var(--ds-r-sm)}
+.ds-table-wrap:focus-visible,.table-wrap:focus-visible{outline:3px solid var(--ds-focus);outline-offset:2px}
+table.t{max-width:100%}
+table.t th,table.t td{overflow-wrap:anywhere;vertical-align:top}
+.card:has(>table.t){overflow-x:auto;overscroll-behavior-inline:contain}
+
+/* ---------- reusable state component ----------
+   Usage: <div class="ds-state ds-state--error" role="alert">
+            <span class="ds-state__icon" aria-hidden="true">!</span>
+            <h3 class="ds-state__title">…</h3>
+            <p class="ds-state__body">…</p>
+            <div class="ds-state__actions"><button class="btn">…</button></div>
+          </div>
+   Variants: --empty --loading --error --offline --success --warning
+             --info --disabled (aliases: .is-empty, .is-loading, …). */
+.ds-state{
+  --_state:var(--ds-state-empty);
+  display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;
+  padding:28px 20px;border:1.5px solid var(--ds-border);
+  border-inline-start:5px solid var(--_state);border-radius:var(--ds-r);
+  background:color-mix(in srgb,var(--_state) 7%,var(--ds-surface));color:var(--ds-text);
+}
+.ds-state__icon{
+  display:grid;place-items:center;width:52px;height:52px;flex:none;border-radius:50%;
+  background:color-mix(in srgb,var(--_state) 16%,var(--ds-surface));color:var(--_state);
+  font-size:24px;font-weight:800;line-height:1;
+}
+.ds-state__icon .ic{width:26px;height:26px}
+.ds-state__title{font-size:var(--ds-fs-card);font-weight:800;line-height:1.35;margin:0;overflow-wrap:break-word}
+.ds-state__body{color:var(--ds-text-2);margin:0;max-width:52ch;overflow-wrap:break-word}
+.ds-state__actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:8px;max-width:100%}
+.ds-state__actions .btn{min-height:48px}
+.ds-state--empty,.ds-state.is-empty{--_state:var(--ds-state-empty);border-style:dashed;border-inline-start-style:solid}
+.ds-state--loading,.ds-state.is-loading{--_state:var(--ds-state-info)}
+.ds-state--error,.ds-state.is-error{--_state:var(--ds-state-error)}
+.ds-state--offline,.ds-state.is-offline{--_state:var(--ds-state-offline)}
+.ds-state--success,.ds-state.is-success{--_state:var(--ds-state-success)}
+.ds-state--warning,.ds-state.is-warning{--_state:var(--ds-state-warning)}
+.ds-state--info,.ds-state.is-info{--_state:var(--ds-state-info)}
+.ds-state--disabled,.ds-state.is-disabled{--_state:var(--ds-state-empty);background:var(--ds-surface-2)}
+.ds-state--disabled .ds-state__title,.ds-state.is-disabled .ds-state__title{color:var(--ds-text-2)}
+.ds-state--compact{padding:16px;align-items:flex-start;text-align:start;flex-direction:row;flex-wrap:wrap}
+.ds-state--compact .ds-state__icon{width:48px;height:48px}
+.ds-state--compact .ds-state__actions{justify-content:flex-start}
+
+/* spinner + skeleton (loading) */
+.ds-spinner{
+  display:inline-block;width:22px;height:22px;flex:none;border-radius:50%;
+  border:3px solid color-mix(in srgb,var(--ds-state-info) 30%,transparent);
+  border-top-color:var(--ds-state-info);animation:ds-spin .7s linear infinite;
+}
+.ds-state--loading .ds-state__icon,.ds-state.is-loading .ds-state__icon{background:transparent}
+.ds-skeleton[aria-busy="true"]{min-height:72px}
+.ds-skel-line{height:14px;border-radius:7px;background:var(--ds-surface-2)}
+.ds-skel-line.short{width:55%}
+
+/* legacy state surfaces adopt the same language */
+.empty,.ds-error{border-radius:var(--ds-r);overflow-wrap:break-word}
+.empty .btn,.ds-error .btn{min-height:48px;margin-top:10px}
+.ds-error{border:1.5px solid color-mix(in srgb,var(--ds-state-error) 45%,var(--ds-border));background:color-mix(in srgb,var(--ds-state-error) 7%,var(--ds-surface));color:var(--ds-text)}
+.ds-success,.ds-offline{text-align:center;padding:32px 16px;border-radius:var(--ds-r);color:var(--ds-text)}
+.ds-success{border:1.5px solid color-mix(in srgb,var(--ds-state-success) 45%,var(--ds-border));background:color-mix(in srgb,var(--ds-state-success) 8%,var(--ds-surface))}
+.ds-offline{border:1.5px dashed color-mix(in srgb,var(--ds-state-offline) 55%,var(--ds-border));background:color-mix(in srgb,var(--ds-state-offline) 8%,var(--ds-surface))}
+.banner{overflow-wrap:break-word;border-inline-start:5px solid var(--ds-primary)}
+.banner.ok,.banner.success{border-inline-start-color:var(--ds-state-success);background:color-mix(in srgb,var(--ds-state-success) 12%,var(--ds-surface))}
+.banner.warn{border-inline-start-color:var(--ds-state-warning)}
+.banner.err,.banner.error{border-inline-start-color:var(--ds-state-error)}
+.banner.info{border-inline-start-color:var(--ds-state-info);background:color-mix(in srgb,var(--ds-state-info) 10%,var(--ds-surface))}
+.banner.offline{border-inline-start-color:var(--ds-state-offline);border-inline-start-style:dashed;background:color-mix(in srgb,var(--ds-state-offline) 10%,var(--ds-surface))}
+/* opaque soft fills (not transparent mixes) so contrast is predictable */
+.chip.ok{color:var(--ds-state-success);background:color-mix(in srgb,var(--ds-state-success) 7%,var(--ds-surface))}
+.chip.err{color:var(--ds-state-error);background:color-mix(in srgb,var(--ds-state-error) 7%,var(--ds-surface))}
+.chip.warn{color:var(--ds-state-warning);background:color-mix(in srgb,var(--ds-warning) 16%,var(--ds-surface))}
+.chip.info{color:var(--ds-state-info);background:color-mix(in srgb,var(--ds-state-info) 10%,var(--ds-surface))}
+.chip.offline{color:var(--ds-state-offline);background:color-mix(in srgb,var(--ds-state-offline) 10%,var(--ds-surface))}
+.toast{max-width:min(560px,calc(100vw - 32px));overflow-wrap:anywhere;text-align:center}
+.toast.warn{background:var(--ds-warning);color:#3A2A08}
+.toast.info{background:var(--ds-state-info);color:#fff}
+:root[data-theme="dark"] .toast.info{color:#0F1524}
+.toast.offline{background:var(--ds-state-offline);color:#fff}
+:root[data-theme="dark"] .toast.offline{color:#0F1524}
+
+/* disabled + busy + invalid: readable, not just faded */
+button:disabled,.btn:disabled,.btn[disabled],[aria-disabled="true"]{
+  background:var(--ds-surface-2);color:var(--ds-text-2);
+  border-color:var(--ds-border);box-shadow:none;opacity:1;cursor:not-allowed;
+}
+input:disabled,select:disabled,textarea:disabled{
+  background:var(--ds-surface-2);color:var(--ds-text-2);cursor:not-allowed;opacity:1;
+}
+[aria-busy="true"].btn,.btn.is-loading{cursor:progress}
+input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{
+  border-color:var(--ds-state-error);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--ds-state-error) 22%,transparent);
+}
+.ds-field-error{color:var(--ds-state-error);font-size:var(--ds-fs-small);font-weight:600;margin-top:6px;overflow-wrap:break-word}
+.ds-field-hint{color:var(--ds-text-2);font-size:var(--ds-fs-small);margin-top:6px;overflow-wrap:break-word}
+
+/* ---------- floating chrome must not cover the last content ---------- */
+#bottomnav{padding-bottom:env(safe-area-inset-bottom);max-width:100%}
+#bottomnav button{min-height:var(--ds-nav-h);height:auto;padding:6px 2px;font-size:.75rem;line-height:1.2}
+#bottomnav button span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;max-width:100%}
+body .zb-sheet{max-height:calc(100dvh - env(safe-area-inset-top));padding-bottom:env(safe-area-inset-bottom)}
+body .zb-head,body .zb-row{flex-wrap:wrap}
+body .zb-row textarea{min-width:min(180px,100%)}
+body .fp-root{max-width:calc(100vw - 16px)}
+body .fp-panel{min-width:min(220px,calc(100vw - 32px));max-width:calc(100vw - 32px)}
+body .fp-btns button{min-height:48px}
+#toasts{
+  bottom:calc(var(--ds-fab-clear) + 8px);max-width:100vw;
+  padding-inline:16px;box-sizing:border-box;
+}
+.ds-exam-bar{top:env(safe-area-inset-top);max-width:100%}
+.ds-exam-bar .row{flex-wrap:wrap}
+.ds-exam-bar h2{overflow-wrap:break-word;min-width:0}
+.timer{white-space:nowrap;flex:none}
+.modal-back{padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.modal{max-width:min(640px,100%);max-height:calc(100dvh - 32px - env(safe-area-inset-bottom));overflow-y:auto;overflow-wrap:break-word}
+
+/* ---------- small widths: 430 / 390 / 320 ---------- */
+@media(max-width:430px){
+  .card{padding:16px}
+  .hero{padding:20px 16px}
+  .fc-card{padding:22px 16px;min-height:240px}
+  .ds-state{padding:24px 16px}
+  .ds-state__actions .btn{flex:1 1 140px}
+  .page-head{gap:10px}
+  .toolbar .btn{flex:1 1 auto}
+  .modal{padding:20px 16px}
+}
+@media(max-width:390px){
+  #main{padding-inline:14px}
+  .grid{gap:12px}
+  .dash{gap:12px}
+  .list-item{padding:10px}
+  .q-opt{padding:13px 12px}
+  .tab,.ds-seg-item{padding-inline:12px}
+  table.t th,table.t td{padding:9px 8px}
+}
+@media(max-width:320px){
+  #main{padding-inline:10px}
+  .card{padding:14px 12px}
+  h1{font-size:21px}
+  .btn{padding-inline:12px}
+  .ds-state{padding:20px 12px}
+  .ds-state__actions .btn{flex-basis:100%}
+  .cal{gap:4px}
+  .cal .day{padding:4px;min-height:52px}
+  .rate{gap:8px}
+}
+
+/* 200% text zoom: rem-based labels grow and wrap instead of clipping.
+   (px component sizes stay; layout above is fluid so nothing overflows.) */
+@media(max-width:600px){
+  .more-row{flex-wrap:wrap}
+  .ds-menu-item,.al-menu-item,.vt-menu-item{overflow-wrap:anywhere}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .ds-spinner,.btn.is-loading::after,.ds-skel{animation:none!important}
+  .ds-spinner{border-top-color:var(--ds-state-info)}
+}
+@media (forced-colors:active){
+  .ds-state,.banner,.ds-error,.ds-success,.ds-offline{border:1.5px solid CanvasText}
+  .ds-state__icon{border:1.5px solid CanvasText}
+  .ds-spinner{border-color:CanvasText;border-top-color:Highlight}
+  button:disabled,.btn:disabled{color:GrayText;border-color:GrayText}
+}
+
+/* coordinator QA fix: card header links are real touch targets */
+.card .row > a.small,.ds-link-action{display:inline-flex;align-items:center;min-height:48px;min-width:48px;padding-inline:8px}
+
+/* explicit global offline indicator: in-flow, never covers study content */
+#offline-indicator{margin:0 0 14px}
+#offline-indicator[hidden]{display:none!important}
+#offline-indicator .ds-state__title{font-size:1rem}
+
+/* v5.144 decisive deepening inside existing units */
+#decisive-labs{flex:1 1 100%;min-width:0}
+#decisive-spotter{max-height:38dvh;overflow:auto;overscroll-behavior:contain}
+#decisive-today .btn,#decisive-brain .btn,#decisive-labs .btn,#decisive-spotter .btn,#decisive-exams .btn,#decisive-trust .btn{min-height:48px}
+#decisive-today,#decisive-brain,#decisive-labs,#decisive-spotter,#decisive-exams,#decisive-trust{overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce){#decisive-spotter{scroll-behavior:auto}}
+
+/* v5.145 comprehensive design tour: existing surfaces only, no new navigation */
+.zb-panel .zb-sheet{max-height:min(92dvh,760px)}
+.zb-msg{overflow-wrap:anywhere;line-height:1.65}
+.zb-set input,.zb-set button{min-height:48px}
+.vt-tools,.al-menu-item{flex-wrap:wrap;gap:8px}
+video,audio{max-width:100%}
+@media(max-width:430px){.zb-sheet{border-radius:20px 20px 0 0}.zb-msg{font-size:15px}.btn,.btn-primary{min-height:48px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+/* v5.145 PDF reader phone: one primary row, collapsible tools, clear title, more reading space */
+.pdf-doc-title{flex:1 1 100%;order:-1;font-weight:800;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pdf-doc-title.expanded{white-space:normal;overflow-wrap:anywhere}
+.pdf-more-tools{position:relative}
+.pdf-more-tools>summary{min-height:40px;display:inline-flex;align-items:center;padding:6px 10px;border:1px solid var(--ds-border);border-radius:11px;cursor:pointer;list-style:none}
+.pdf-more-tools[open]{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pdf-more-tools[open]>summary{flex:0 0 auto}
+@media(max-width:600px){
+ .pdf-viewer .pdf-bar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:6px 8px}
+ .pdf-viewer .pdf-bar::-webkit-scrollbar{display:none}
+ .pdf-doc-title{flex:0 1 34vw}
+ .pdf-viewer .pdf-bar button{min-height:40px;min-width:40px;padding:5px 7px}
+ .pdf-search{min-width:130px}
+ .pdf-scroll{padding-inline:4px}
+}
+
+/* v5.145 design round 2 (design agent audit) */
+.modal-back{z-index:10000!important}
+#offline-indicator{padding:8px 12px!important;margin:8px 0!important;min-height:0!important}
+#offline-indicator .ds-state__body{display:none}
+#offline-indicator .ds-state__title{font-size:.95rem;margin:0}
+button,[role=button],summary{min-height:48px}
+.qnum button{min-width:48px;min-height:48px}
+.pdf-viewer .pdf-bar button{min-height:48px;min-width:48px}
+html.theme-switching *,html.theme-switching *::before,html.theme-switching *::after{transition:none!important}
+@media (max-width:430px){.bottom-nav .nav-label{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+
+/* ---------- v5.151 professional pass + FAB-safe layout ---------- */
+/* Content always clears bottom nav + compact Zolai FAB: last file/card is
+   fully visible and tappable, nothing hides under the floating button. */
+#main{padding-bottom:calc(var(--ds-fab-clear) + 24px)}
+.card,.tile,.list-item{border-radius:var(--ds-r-lg);box-shadow:var(--ds-shadow);transition:transform var(--ds-t),box-shadow var(--ds-t),border-color var(--ds-t)}
+@media(hover:hover){.card:hover,.tile:hover,.list-item:hover{transform:translateY(-1px);box-shadow:var(--ds-shadow-lg);border-color:var(--ds-primary)}}
+.list-item{min-height:56px;padding:12px 14px;gap:12px}
+.list-item b{font-size:15.5px;line-height:1.45}
+.muted,.small.muted{color:var(--ds-text-2)}
+:root[data-theme="dark"]{--ds-text-2:#B9C4DE} /* secondary text >=4.5:1 on dark surfaces */
+h1{letter-spacing:0;margin-bottom:6px}
+.btn{min-height:48px;border-radius:14px;font-weight:700}
+.btn:active{transform:scale(.98)}
+.chip{min-height:40px;padding:8px 14px;border-radius:99px;font-weight:600}
+.ds-state,.empty{padding:28px 20px;text-align:center;border:1.5px dashed var(--ds-border);border-radius:var(--ds-r-lg);background:var(--ds-surface)}
+input,select,textarea{border-radius:12px}
+:focus-visible{outline:3px solid var(--ds-focus);outline-offset:2px}
+@media(max-width:430px){#main{padding-inline:14px}.card{padding:14px}h1{font-size:23px}}
+@media(max-width:340px){#main{padding-inline:10px}.list-item{padding:10px}}
+@media(prefers-reduced-motion:reduce){.card,.tile,.list-item,.btn{transition:none}}
+
+/* v5.159 image occlusion: SVG masks survive the review sanitizer */
+.apex-occ-wrap{position:relative;display:inline-block;max-width:100%;line-height:0}
+.apex-occ-wrap img{max-width:100%;height:auto;display:block;border-radius:14px}
+.apex-occ-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.apex-occ-wrap img[hidden]{display:none}
+
+/* v5.163 a11y/RTL: skip link + search highlight */
+.skip-link{position:absolute;inset-inline-start:12px;top:-60px;z-index:1000;background:var(--accent,#2563eb);color:#fff;padding:10px 16px;border-radius:0 0 10px 10px;transition:top .15s}
+.skip-link:focus{top:0}
+mark{background:color-mix(in srgb,var(--accent,#f59e0b) 38%,transparent);color:inherit;border-radius:3px;padding:0 2px}
+.search-snippet{margin-top:6px;line-height:1.7;overflow-wrap:anywhere}
+
+/* ---------- v5.205 floating AI button (restored) ---------- */
+/* Stacked above the Zolai FAB on the same edge; the focus timer is on
+   the opposite edge, so AI / Zolai / timer never overlap. */
+#apex-ai-fab:focus-visible{outline:3px solid var(--ds-focus,#38BDF8);outline-offset:3px}
+#apex-ai-fab:active{transform:scale(.94)}
+@media(max-width:320px){#apex-ai-fab{inset-inline-end:10px}}
+@media(prefers-reduced-motion:reduce){#apex-ai-fab{transition:none!important}}
+@media print{#apex-ai-fab{display:none!important}}
+
+/* ---------- v5.206 perf (emergency lag meeting, all seats) ---------- */
+/* Long lists: skip off-screen rendering work entirely. */
+.tile,.list-item{content-visibility:auto;contain-intrinsic-size:auto 120px}
+/* Instant taps: no 300ms delay, no grey flash. */
+html{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+body{overscroll-behavior-y:none}
+button,a,.tile,.card{touch-action:manipulation}
+/* Compositor-only motion for floating elements. */
+#apex-ai-fab{will-change:transform;transition:transform .18s ease,opacity .18s ease}
+/* Weak phones (coarse pointer): cheaper paint — lighter shadows, no blur. */
+@media(hover:none) and (pointer:coarse){
+ .card,.tile,.list-item{box-shadow:0 1px 3px rgba(15,23,42,.08)}
+ .modal-back{backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+img{content-visibility:auto}
+
+/* ---------- visual P0/P1 general polish (ar/en UI only) ---------- */
+::selection{background:color-mix(in srgb,var(--ds-primary) 30%,transparent)}
+*{scrollbar-width:thin;scrollbar-color:var(--ds-border) transparent}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--ds-border);border-radius:99px}
+::-webkit-scrollbar-track{background:transparent}
+.chip[aria-pressed="true"],.an-chip[aria-pressed="true"]{box-shadow:0 4px 14px color-mix(in srgb,var(--ds-primary) 35%,transparent)}
+input[type=range]{accent-color:var(--ds-primary);cursor:pointer}
+@media(hover:hover){
+ .chip:hover{border-color:var(--ds-primary)}
+ .list-item:hover{border-color:var(--ds-primary)}
+}
+.tile:active,.list-item:active{transform:scale(.99)}
+@media(prefers-reduced-motion:reduce){.tile:active,.list-item:active{transform:none}}
+
+/* =====================================================================
+   v5.309 — ChatGPT atlas design-consistency upgrade (one batch).
+   Report: CHATGPT-APEX-ATLAS-REPORT-2026-12-22 (7.2/10 -> target 9/10).
+   This layer + moving this sheet to load LAST in index.html unifies:
+   tokens, 5 button types, one icon language, 3 card levels, spacing,
+   floating stack, compact update pill, long-form bottom sheets with
+   sticky save/cancel, navigation, sections, device responsiveness,
+   empty/loading/error/success states.
+   Identity preserved: navy/purple APEX palette, feature order, and the
+   personalities of Mind Studio / anatomy / voice — their internal
+   canvases and engines are NOT restyled here; only shared chrome
+   (buttons, icons, focus, sheets) is unified. Readers (PDF/PPT) keep
+   their compact toolbars; controls-max 44px touch floor stays.
+   ===================================================================== */
+
+/* ---------- 1. extended tokens (spacing/type/elevation/layers) ---------- */
+:root{
+  --ds-sp-7:40px; --ds-sp-8:56px;
+  --ds-r-xs:8px; --ds-r-xl:24px; --ds-r-pill:999px;
+  --ds-fs-xs:12px; --ds-fs-title:20px; --ds-fs-hero:30px;
+  --ds-lh-tight:1.3; --ds-lh:1.55; --ds-lh-loose:1.8;
+  --ds-elev-1:0 1px 2px rgba(37,51,74,.06),0 4px 14px rgba(37,51,74,.06);
+  --ds-elev-2:0 2px 6px rgba(37,51,74,.08),0 10px 28px rgba(37,51,74,.10);
+  --ds-elev-3:0 16px 48px rgba(37,51,74,.20);
+  --ds-z-nav:60; --ds-z-fab:9990; --ds-z-sheet:100; --ds-z-toast:200;
+  --ds-z-update:100001;
+  /* one floating stack, inline-end edge, measured slots (54px FABs):
+     slot0 Zolai, slot1 AI, slot2 Excellence pill; features pill and
+     focus timer share the inline-start edge so nothing competes. */
+  --ds-fab-size:54px; --ds-fab-gap:10px; --ds-fab-edge:14px;
+  --ds-fab-base:calc(var(--bottom-h,68px) + 16px + env(safe-area-inset-bottom));
+  --ds-fab-slot-1:calc(var(--ds-fab-base) + var(--ds-fab-size) + var(--ds-fab-gap));
+  --ds-fab-slot-2:calc(var(--ds-fab-slot-1) + var(--ds-fab-size) + var(--ds-fab-gap));
+  --ds-content-clear:calc(var(--ds-fab-slot-1) + 8px);
+}
+:root[data-theme="dark"]{
+  --ds-elev-1:0 1px 2px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.3);
+  --ds-elev-2:0 2px 6px rgba(0,0,0,.45),0 10px 28px rgba(0,0,0,.4);
+  --ds-elev-3:0 16px 48px rgba(0,0,0,.6);
+}
+/* desktop / landscape tablet: no bottom nav, stack sits lower */
+@media(min-width:901px) and (orientation:landscape){
+  :root{--ds-fab-base:calc(20px + env(safe-area-inset-bottom));
+        --ds-content-clear:calc(var(--ds-fab-slot-1) + 8px)}
+}
+
+/* ---------- 2. buttons: exactly five types, every legacy alias mapped ---
+   1 primary   .btn / .btn.primary / .btn.pri      (one per work area)
+   2 secondary .btn.secondary                      (soft purple)
+   3 ghost     .btn.ghost / .btn.tertiary          (outlined, quiet)
+   4 danger    .btn.danger                         (destructive only)
+   5 icon      .btn.icon                           (square, aria-label)
+   Semantic .btn.ok stays as the success fill of type 1.
+   Sizes: .small/.sm (44px floor), default 48px, .lg 54px, .block full. */
+body .btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:48px;padding:10px 20px;border-radius:14px;border:1.5px solid transparent;
+  background:var(--ds-primary);color:var(--ds-on-primary);
+  font-weight:700;font-size:15px;line-height:1.25;text-align:center;
+  box-shadow:var(--ds-elev-1);white-space:normal;overflow-wrap:anywhere;
+  transition:transform var(--ds-t-fast),filter var(--ds-t-fast),background var(--ds-t-fast),box-shadow var(--ds-t-fast);
+}
+body .btn.primary,body .btn.pri{background:var(--ds-primary);color:var(--ds-on-primary)}
+body .btn:hover{filter:brightness(1.07);box-shadow:var(--ds-elev-2)}
+body .btn:active{transform:scale(.97);filter:brightness(.96)}
+body .btn.secondary{background:var(--ds-primary-soft);color:var(--ds-primary);box-shadow:none}
+body .btn.secondary:hover{filter:none;background:color-mix(in srgb,var(--ds-primary) 16%,var(--ds-surface))}
+body .btn.ghost,body .btn.tertiary{background:var(--ds-surface);color:var(--ds-text);border-color:var(--ds-border);box-shadow:none}
+body .btn.ghost:hover,body .btn.tertiary:hover{filter:none;border-color:var(--ds-primary);color:var(--ds-primary)}
+body .btn.danger{background:var(--ds-danger-strong);color:#fff}
+body .btn.ok{background:var(--ds-success-strong);color:#fff}
+body .btn.icon{width:48px;min-width:48px;padding:0;border-radius:14px;background:var(--ds-surface);color:var(--ds-text);border-color:var(--ds-border);box-shadow:none}
+body .btn.icon:hover{border-color:var(--ds-primary);color:var(--ds-primary);filter:none}
+body .btn.small,body .btn.sm{min-height:44px;padding:8px 14px;font-size:14px;border-radius:12px}
+body .btn.small.icon,body .btn.sm.icon{width:44px;min-width:44px;padding:0}
+body .btn.lg{min-height:54px;padding:14px 26px;font-size:16px;border-radius:16px}
+body .btn.block{display:flex;width:100%}
+body .btn:disabled,body .btn[disabled],body .btn[aria-disabled="true"]{
+  background:var(--ds-surface-2);color:var(--ds-text-2);border-color:var(--ds-border);
+  box-shadow:none;transform:none;filter:none;cursor:not-allowed}
+body .btn:focus-visible,button:focus-visible,a:focus-visible,[role="button"]:focus-visible,
+[role="tab"]:focus-visible,summary:focus-visible{
+  outline:3px solid var(--ds-focus);outline-offset:2px}
+/* reader toolbars keep their compact-but-44px controls (controls-max) */
+body .pdf-bar .btn,body .ppt-bar .btn{min-height:44px;padding:6px 12px;font-size:14px;border-radius:10px;box-shadow:none}
+
+/* ---------- 3. one icon language ---------------------------------------
+   SVG line icons (existing icon() set): one stroke, three sizes,
+   optically centred in buttons/nav/cards. Emoji glyphs used as icons
+   get the same box via .ic-emoji (JS normalizer tags them). */
+svg.ic{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-4px}
+svg.ic.ic-sm{width:18px;height:18px} svg.ic.ic-lg{width:28px;height:28px}
+.btn svg.ic,.nav-item svg.ic,#bottomnav svg.ic{width:22px;height:22px}
+.btn.small svg.ic,.btn.sm svg.ic{width:19px;height:19px}
+.card-title svg.ic{color:var(--ds-primary)}
+.list-item .ico svg.ic{width:22px;height:22px}
+.ic-emoji{display:inline-grid;place-items:center;width:1.5em;height:1.5em;flex:none;font-size:1.05em;line-height:1;font-style:normal}
+#bottomnav button svg.ic,#bottomnav button .ic-emoji{width:24px;height:24px;font-size:20px}
+
+/* ---------- 4. cards: three levels -------------------------------------
+   L1 flat (lists/settings) · L2 raised (default .card) · L3 hero/feature */
+.card{background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:var(--ds-r-lg);box-shadow:var(--ds-elev-1);padding:20px}
+.card.flat,.card.level-1{box-shadow:none;background:var(--ds-surface)}
+.card.level-2{box-shadow:var(--ds-elev-2)}
+.card.raised,.card.level-3{box-shadow:var(--ds-elev-3);border-color:color-mix(in srgb,var(--ds-primary) 28%,var(--ds-border))}
+.card-title{display:flex;align-items:center;gap:10px;margin-bottom:14px;font-weight:800}
+.tile,.deck-row,.task,.pf-item,.note-card{border-radius:var(--ds-r-lg)}
+.list-item{border-radius:14px}
+@media(hover:hover){
+  a.card:hover,.card.click:hover{transform:translateY(-2px);box-shadow:var(--ds-elev-2);border-color:color-mix(in srgb,var(--ds-primary) 35%,var(--ds-border))}
+}
+@media(hover:none){a.card:hover,.card.click:hover{transform:none}}
+
+/* ---------- 5. spacing, sections, navigation --------------------------- */
+#main{padding:28px 32px var(--ds-content-clear);scroll-padding-bottom:var(--ds-content-clear)}
+#view{max-width:1280px;margin-inline:auto}
+.page-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+.page-head h1{margin:0}
+.page-head .sub{color:var(--ds-text-2);margin-top:4px}
+.dash-sec,.section-title{font-weight:800;font-size:15px;color:var(--ds-text-2);margin:26px 2px 12px;letter-spacing:.2px}
+.dash-sec:first-child,.section-title:first-child{margin-top:0}
+.grid{gap:18px}.toolbar{gap:10px;margin-bottom:16px}
+.crumbs{margin-bottom:14px;gap:6px}
+.nav-item{border-radius:14px;padding:12px 14px;gap:12px;min-height:48px;position:relative}
+.nav-item.active{background:var(--nav-active);color:#fff}
+.nav-item.active::before{content:"";position:absolute;inset-inline-start:0;top:20%;bottom:20%;width:4px;border-radius:99px;background:var(--ds-primary)}
+#bottomnav{box-shadow:0 -4px 20px rgba(37,51,74,.08);z-index:var(--ds-z-nav)}
+#bottomnav button{position:relative;gap:3px;border-radius:14px;margin:4px 2px}
+#bottomnav button.active{color:var(--ds-primary);background:var(--ds-primary-soft)}
+.tabs{border-radius:14px;padding:5px;gap:6px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{min-height:44px;padding:9px 16px;border-radius:10px}
+.chip{min-height:36px;padding:6px 13px;font-size:13px}
+button.chip{min-height:44px}
+
+/* ---------- 6. floating stack: unified slots, no competition ----------- */
+body #apex-ai-fab{
+  inset-inline-end:var(--ds-fab-edge)!important;
+  bottom:var(--ds-fab-slot-1)!important;z-index:calc(var(--ds-z-fab) - 1)!important;
+  width:var(--ds-fab-size);height:var(--ds-fab-size);box-shadow:var(--ds-elev-3)}
+body .a233-launch{ /* Excellence pill: slot 2, same edge, never on a FAB */
+  inset-inline-end:var(--ds-fab-edge)!important;
+  bottom:var(--ds-fab-slot-2)!important;z-index:calc(var(--ds-z-fab) - 2)!important;
+  min-height:48px;box-shadow:var(--ds-elev-2)}
+/* Phase6: features pill deleted by Fariss order — see P6.0 at file end;
+   its slot is freed, timer keeps inline-start slot 0. */
+body .fp-root{ /* focus timer: inline-start slot 0 */
+  inset-inline-start:var(--ds-fab-edge);inset-inline-end:auto;
+  bottom:var(--ds-fab-base);z-index:calc(var(--ds-z-fab) - 4)}
+body .axo-mini{bottom:var(--ds-fab-base)!important;z-index:calc(var(--ds-z-fab) - 5)!important}
+/* any open sheet/panel: the whole stack steps aside (extends controls-max) */
+body:has(.modal-back) .a233-launch,
+body:has(.zb-panel.open) .a233-launch,
+body:has(.zb-panel.open) .fp-root{display:none!important}
+#toasts{bottom:calc(var(--ds-fab-slot-2) + 56px);z-index:var(--ds-z-toast)}
+
+/* ---------- 7. compact, dismissible update pill (was a big bar) -------- */
+body #apex-update-banner,body #apex-updated-note,body #zb-sw-update{
+  position:fixed!important;top:calc(10px + env(safe-area-inset-top))!important;bottom:auto!important;
+  inset-inline:12px!important;margin-inline:auto;width:fit-content;max-width:min(560px,calc(100vw - 24px));
+  display:flex!important;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;
+  padding:8px 10px 8px 16px!important;border-radius:var(--ds-r-pill)!important;
+  font-size:14px;font-weight:700;line-height:1.35;text-align:center;
+  box-shadow:var(--ds-elev-3);z-index:var(--ds-z-update)!important}
+body #apex-update-banner{background:var(--ds-navy)!important;color:#fff!important}
+:root[data-theme="dark"] body #apex-update-banner{background:var(--ds-surface-2)!important;color:var(--ds-text)!important;border:1px solid var(--ds-border)}
+body #apex-updated-note{background:var(--ds-success-strong)!important;color:#fff!important}
+body #zb-sw-update{background:var(--ds-primary)!important;color:var(--ds-on-primary)!important;cursor:pointer;border:0;font-family:inherit}
+body #apex-update-banner .btn,body #apex-updated-note .btn{min-height:44px;padding:8px 16px;border-radius:var(--ds-r-pill);font-size:14px}
+body .apex-update-x{width:44px;height:44px;min-width:44px;border-radius:50%;display:grid;place-items:center;color:inherit;opacity:.85;font-size:16px;background:transparent;border:0;cursor:pointer}
+body .apex-update-x:hover{opacity:1;background:rgba(127,127,127,.25)}
+
+/* ---------- 8. long forms: bottom sheet + sticky save/cancel ----------- */
+.modal-back{z-index:var(--ds-z-sheet);background:rgba(10,16,32,.55)}
+.modal{border-radius:var(--ds-r-xl);padding:24px;box-shadow:var(--ds-elev-3)}
+.modal.wide{width:min(860px,100%)}
+.modal>h2{position:sticky;top:-24px;z-index:2;background:var(--ds-surface);
+  margin:-24px -24px 16px;padding:20px 24px 12px;border-radius:var(--ds-r-xl) var(--ds-r-xl) 0 0}
+.modal .actions,.form-actions{
+  position:sticky;bottom:-24px;z-index:2;display:flex;gap:10px;flex-wrap:wrap;
+  justify-content:flex-end;margin:20px -24px -24px;padding:14px 24px calc(14px + env(safe-area-inset-bottom));
+  background:color-mix(in srgb,var(--ds-surface) 92%,transparent);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  border-top:1px solid var(--ds-border);border-radius:0 0 var(--ds-r-xl) var(--ds-r-xl)}
+.modal .actions .btn,.form-actions .btn{min-height:50px;flex:0 1 auto}
+@media(max-width:640px){
+  .modal-back{align-items:end;justify-items:stretch;padding:0}
+  .modal,.modal.wide{width:100%;max-width:100%;max-height:92dvh;
+    border-radius:24px 24px 0 0;padding:14px 18px 18px}
+  .modal::before{content:"";display:block;width:44px;height:5px;border-radius:99px;
+    background:var(--ds-border);margin:2px auto 12px}
+  .modal>h2{top:-14px;margin:0 -18px 14px;padding:10px 18px 10px;border-radius:0}
+  .modal .actions,.form-actions{bottom:-18px;margin:18px -18px -18px;
+    padding:12px 18px calc(12px + env(safe-area-inset-bottom));border-radius:0}
+  .modal .actions .btn,.form-actions .btn{flex:1 1 130px}
+}
+/* form structure: groups, fields, hints — extra fields fold away */
+.field{margin-bottom:16px}
+.field label,.field>label{margin-bottom:7px;font-size:14px}
+.field-group,fieldset.field-group{border:1px solid var(--ds-border);border-radius:var(--ds-r);padding:16px;margin:0 0 16px;background:var(--ds-surface)}
+.field-group>legend,.field-group-title{font-weight:800;font-size:15px;padding-inline:6px;margin-bottom:10px}
+.field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media(max-width:560px){.field-row{grid-template-columns:minmax(0,1fr)}}
+details.field-more{border:1px dashed var(--ds-border);border-radius:var(--ds-r);padding:6px 14px;margin-bottom:16px}
+details.field-more>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700;color:var(--ds-primary)}
+input,select,textarea{min-height:48px;border-radius:12px;padding:11px 14px}
+textarea{min-height:96px;line-height:var(--ds-lh)}
+input:focus,select:focus,textarea:focus{border-color:var(--ds-primary);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--ds-primary) 22%,transparent);outline:none}
+
+/* ---------- 9. states: empty / loading / error / success --------------- */
+.empty{padding:36px 20px}
+.empty img{width:170px;max-width:62%;margin-bottom:12px}
+.empty h3,.ds-state__title{margin-bottom:6px}
+.ds-skel-line{position:relative;overflow:hidden}
+.ds-skel-line::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ds-surface) 65%,transparent),transparent);
+  animation:ds-shimmer 1.4s ease-in-out infinite}
+@keyframes ds-shimmer{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
+[dir="ltr"] .ds-skel-line::after{animation-direction:reverse}
+.toast{border-radius:14px;padding:13px 18px;font-weight:600}
+.banner{border-radius:14px;padding:13px 16px}
+
+/* ---------- 10. device responsiveness (no stretched phone layout) ------ */
+@media(max-width:380px){ /* small phone */
+  #main{padding-inline:12px} .card{padding:15px} h1{font-size:22px}
+  .page-head{gap:10px;margin-bottom:16px} .grid{gap:13px}
+  :root{--ds-fab-edge:10px}
+}
+@media(min-width:641px) and (max-width:1100px) and (orientation:portrait){ /* tablet portrait */
+  #main{padding:24px 28px var(--ds-content-clear)}
+  #view{max-width:920px}
+  .grid.cols-3,.grid.cols-4{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .dash .s3,.dash .s4{grid-column:span 6} .dash .s5,.dash .s6,.dash .s7,.dash .s8{grid-column:span 12}
+  .modal{width:min(640px,100%)}
+}
+@media(min-width:901px) and (max-width:1250px) and (orientation:landscape){ /* tablet landscape */
+  :root{--sidebar-w:216px}
+  #main{padding:22px 24px var(--ds-content-clear)}
+  .dash .s3{grid-column:span 6}
+}
+@media(min-width:1400px){ /* desktop: breathe, don't stretch */
+  #main{padding-inline:44px} #view{max-width:1320px}
+  .grid.auto{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+}
+@media(orientation:landscape) and (max-height:520px){ /* short landscape */
+  .modal{max-height:94dvh} .hero{padding:16px 20px}
+  :root{--ds-fab-base:calc(12px + env(safe-area-inset-bottom))}
+}
+@media(prefers-reduced-motion:reduce){
+  .ds-skel-line::after{animation:none}
+  body .btn,.card{transition:none}
+}
+@media print{
+#apex-ai-fab,.a233-launch,.fp-root,
+  #apex-update-banner,#zb-sw-update,#toasts{display:none!important}
+  #main{padding-bottom:24px}
+}
+
+/* ---------- 11. section polish, same language everywhere --------------- */
+.hero{border-radius:var(--ds-r-xl);box-shadow:var(--ds-elev-3);margin-bottom:22px}
+.tile .cover{border-radius:var(--ds-r-lg) var(--ds-r-lg) 0 0}
+.tile .body{padding:14px 16px}
+.fc-card{border-radius:var(--ds-r-xl);box-shadow:var(--ds-elev-2);border:1px solid var(--ds-border)}
+.rate button{min-height:60px;border-radius:16px}
+.q-opt{border-radius:14px;padding:15px 16px;min-height:54px}
+.qnum button{border-radius:11px}
+.task{padding:14px;margin-bottom:12px}
+.cal .day{border-radius:14px}
+.week .col{border-radius:var(--ds-r-lg)}
+.pf-item{padding:14px;margin-bottom:12px}
+.slide{border-radius:var(--ds-r-lg)}
+.toolbar input[type=search]{min-height:48px;border-radius:var(--ds-r-pill);padding-inline:18px}
+.seg{gap:8px}
+.stat b{font-variant-numeric:tabular-nums}
+.progress{height:10px;border-radius:var(--ds-r-pill)}
+table.t th,table.t td{padding:11px 12px}
+
+/* ---------- Phase4: visible action rows, less empty space, float slots -- */
+.apex-action-row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin:0 0 14px;overflow:visible}
+.apex-action-row>.btn{flex:1 1 132px;min-height:48px;white-space:normal}
+.apex-action-row>input[type="search"]{flex:2 1 180px;min-width:0}
+.apex-action-row>select{flex:1 1 140px;min-width:0}
+#main{padding-top:16px}
+.page-head{margin-bottom:12px}
+.toolbar{margin-bottom:12px}
+@media(max-width:640px){
+  #main{padding:12px 12px var(--ds-content-clear)}
+  .page-head{gap:8px;margin-bottom:10px}
+  .page-head .sub{display:none}
+  .apex-action-row>.btn{flex:1 1 118px;padding:8px 10px;font-size:14px}
+  .empty{padding:22px 14px}
+  .empty img{width:120px}
+}
+/* timer + floaters: reserved bottom slots only, content clears them */
+body .fp-root{inset-inline-start:var(--ds-fab-edge);inset-inline-end:auto;
+  bottom:var(--ds-fab-base);z-index:calc(var(--ds-z-fab) - 4)}
+#main{scroll-padding-top:76px}
+/* =====================================================================
+   Phase6 (2026-12-23, Fariss orders) — devices + unification.
+   «كل زر لازم يغير التصميم ليناسب الجهاز» + «الثوب الملان الوان»:
+   every surface below is restyled in code (not tokens only) to the one
+   navy/purple/white identity; every bar/button/floater adapts per
+   device class. Features and their places are untouched.
+   ===================================================================== */
+
+/* v5.339: features button + panel deleted permanently (Fariss 2026-12-24). */
+
+/* ---------- P6.1 anatomy: new UI directly, no old-UI/white flash -----
+   Legacy .an-root paints first; Anatomy Studio transforms it on a
+   700ms interval, so the old bars flashed (Fariss). Hide legacy chrome
+   from first paint until .an-studio-root lands; stage shows on navy.
+   Fallback: if the studio script never runs, chrome reveals at 2.2s
+   so anatomy is never left unusable. */
+html{background:var(--ds-bg)}
+:root[data-theme="dark"]{background:#0F1524}
+#view{animation:none}
+body .an-root:not(.an-studio-root){background:linear-gradient(160deg,#25334A,#171030);border-radius:var(--ds-r-lg);min-height:420px}
+body .an-root:not(.an-studio-root) .an-stage{background:linear-gradient(160deg,#25334A,#171030)}
+body .an-root:not(.an-studio-root) .an-nav,
+body .an-root:not(.an-studio-root) .an>.an-bar,
+body .an-root:not(.an-studio-root) .an>div:not(.an-stage):not(.an-card),
+body .an-root:not(.an-studio-root) .apex238-top,
+body .an-root:not(.an-studio-root) .an-card{visibility:hidden;animation:ds-an-reveal 0s 2.2s forwards}
+@keyframes ds-an-reveal{to{visibility:visible}}
+@media (prefers-reduced-motion:reduce){body .an-root:not(.an-studio-root) .an-nav{animation-delay:2.2s}}
+/* anatomy chrome unified (engine/canvas untouched) */
+body .an-chip,body .axo-chip,body .axo-btn{min-height:44px;border-radius:var(--ds-r-pill);border:1.5px solid var(--ds-border);background:var(--ds-surface);color:var(--ds-text);font-weight:700;padding:8px 14px}
+body .an-chip[aria-pressed="true"],body .axo-chip[aria-pressed="true"]{background:var(--ds-primary);border-color:var(--ds-primary);color:var(--ds-on-primary)}
+body .an-card{border-radius:var(--ds-r-lg);box-shadow:var(--ds-elev-2)}
+body .an-tray button{border-radius:16px;font-weight:700}
+body .an-tray button:active,body .an-tray button.on{background:var(--ds-primary-soft);color:var(--ds-primary)}
+/* floaters step above the anatomy tray, never over its buttons */
+body:has(.an-studio-root){--ds-fab-base:calc(var(--bottom-h,68px) + 92px + env(safe-area-inset-bottom))}
+@media(min-width:901px) and (orientation:landscape){body:has(.an-studio-root){--ds-fab-base:calc(104px + env(safe-area-inset-bottom))}}
+
+/* ---------- P6.2 one icon language: no background squares ------------ */
+body .list-item .ico,body .tile .ico,body .deck-row .ico,body .more-row .ico,
+body .axh-tile .ico,body .pf-item .ico,body .stat .ico,body .task .ico{
+  background:none!important;box-shadow:none!important;border:0!important;
+  width:auto;height:auto;min-width:26px;color:var(--ds-primary)}
+body .nav-item svg.ic,body #bottomnav svg.ic,body .more-row svg.ic{stroke-width:1.9}
+body .card-title svg.ic,body .dash-sec svg.ic,body .section-title svg.ic{color:var(--ds-primary)}
+
+/* ---------- P6.3 five button types on every legacy surface ----------- */
+/* type2 secondary (soft purple) */
+body .asx-btn,body .vt-b,body .al-menu-item,body .axc-acts button,
+body .fp-btns button,body .more-row,body .zb-actions button{
+  min-height:48px;border-radius:12px;border:1.5px solid transparent;
+  background:var(--ds-primary-soft);color:var(--ds-primary);
+  font-weight:700;padding:9px 16px;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+body .fp-btns button.primary,body .axc-acts button.primary{background:var(--ds-primary);color:var(--ds-on-primary)}
+/* type3 ghost (outlined quiet): reader/player/anatomy toolbars */
+body .pdf-bar button,body .ppt-bar button,body .apb-bar button,
+body .vp-btn,body .pdf-tools-strip button{
+  min-height:44px;min-width:44px;border-radius:10px;border:1.5px solid var(--ds-border);
+  background:var(--ds-surface);color:var(--ds-text);font-weight:600;padding:6px 12px}
+body .pdf-bar button:hover,body .ppt-bar button:hover,body .apb-bar button:hover{border-color:var(--ds-primary);color:var(--ds-primary)}
+body .pdf-bar button:focus-visible,body .ppt-bar button:focus-visible,
+body .pdf-tools-strip button:focus-visible,body .pdf-find input:focus-visible{
+  outline:3px solid var(--ds-focus);outline-offset:2px}
+/* type5 icon */
+body .axc-ib,body .axv-cb,body .zb-icon-btn{border-radius:14px;color:var(--ds-text)}
+body .axv-cb{min-width:56px;min-height:56px}
+/* chips = secondary pill, selected = primary */
+body .chip,body .vp-chip,body .axv-chip{min-height:44px;border-radius:var(--ds-r-pill);border:1.5px solid var(--ds-border);background:var(--ds-surface);color:var(--ds-text);font-weight:600;padding:8px 14px}
+body .chip.sel,body .chip[aria-pressed="true"],body .vp-chip.sel{background:var(--ds-primary);border-color:var(--ds-primary);color:var(--ds-on-primary)}
+body .chip.ok{background:color-mix(in srgb,var(--ds-success) 16%,var(--ds-surface));color:var(--ds-success-strong);border-color:transparent}
+body .chip.err{background:color-mix(in srgb,var(--ds-danger) 14%,var(--ds-surface));color:var(--ds-danger-strong);border-color:transparent}
+
+/* ---------- P6.4 cards: 3 levels on every surface -------------------- */
+/* L1 flat: lists/settings/profile/planner rows */
+body .list-item,body .pf-item,body .task,body .exam-row,body .deck-row{
+  background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:14px;box-shadow:none}
+/* L2 raised: tiles/notes/home tiles/decisive/social */
+body .tile,body .note-card,body .axh-tile,body #decisive-spotter,body .asx-card{
+  background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:var(--ds-r-lg);box-shadow:var(--ds-elev-1)}
+/* L3 hero: home hero, flashcard, countdown */
+body .hero{background:linear-gradient(135deg,#25334A,#31445F 55%,#4B3A9A);color:#fff;border-radius:var(--ds-r-xl)}
+body .fc-card{background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:var(--ds-r-xl);box-shadow:var(--ds-elev-2)}
+body .axh-hero{background:radial-gradient(120% 140% at 0% 0%,#4B3A9A 0%,transparent 55%),linear-gradient(135deg,#25334A,#31445F);color:#fff;border-radius:var(--ds-r-xl)}
+body .xcd.big{background:linear-gradient(135deg,var(--ds-primary),#4B3A9A);color:#fff;border-radius:var(--ds-r-lg)}
+/* exams / flashcards / planner / stats / search */
+body .q-opt{background:var(--ds-surface);border:1.5px solid var(--ds-border);border-radius:14px;min-height:54px}
+body .q-opt.sel,body .q-opt[aria-checked="true"]{border-color:var(--ds-primary);background:var(--ds-primary-soft)}
+body .qnum button{border-radius:11px;border:1.5px solid var(--ds-border);background:var(--ds-surface);color:var(--ds-text)}
+body .qnum button.cur,body .qnum button.active{background:var(--ds-primary);border-color:var(--ds-primary);color:var(--ds-on-primary)}
+body .rate button{min-height:60px;border-radius:16px;font-weight:800}
+body .cal .day,body .week .col{background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:14px}
+body .cal .day.today{border-color:var(--ds-primary);box-shadow:inset 0 0 0 1.5px var(--ds-primary)}
+body .stat{background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:var(--ds-r-lg);box-shadow:var(--ds-elev-1)}
+body .counts .n{color:var(--ds-primary)} body .counts .l{color:var(--ds-danger-strong)} body .counts .d{color:var(--ds-success-strong)}
+body .srch-title mark,body .srch-snip mark{background:var(--ds-primary-soft);color:var(--ds-navy);border-radius:4px;padding:0 2px}
+:root[data-theme="dark"] body .srch-title mark,:root[data-theme="dark"] body .srch-snip mark{color:var(--ds-text)}
+body .progress>i{background:linear-gradient(90deg,var(--ds-primary),#9B82F0)}
+body .ring{background:conic-gradient(var(--ds-primary) calc(var(--p)*1%),var(--ds-surface-2) 0)}
+/* AI chat + Zolai panel + voice chrome (state hues stay semantic) */
+body .axc-m.u .axc-b{background:linear-gradient(135deg,var(--ds-primary),#4B3A9A);color:#fff;border-radius:18px;border-end-start-radius:6px}
+body .axc-m .axc-b{border-radius:18px}
+body .zb-msg{border-radius:16px}
+body .zb-panel .zb-sheet{border-radius:var(--ds-r-xl) var(--ds-r-xl) 0 0;background:var(--ds-surface);color:var(--ds-text)}
+body .axv-cb.mic,body .axv-cb.start{background:linear-gradient(135deg,#25334A,var(--ds-primary));color:#fff;box-shadow:var(--ds-elev-2)}
+/* readers: navy backdrop, unified bars (players themselves untouched) */
+body .pdf-scroll{background:#3A465E}
+body .pdf-bar,body .ppt-bar{background:var(--ds-surface);border-bottom:1px solid var(--ds-border)}
+body .pdf-nav-item{border-radius:12px;border:2px solid transparent;background:var(--ds-surface)}
+body .pdf-nav-item.active{border-color:var(--ds-primary);background:var(--ds-primary-soft)}
+body .apb-bar{background:var(--ds-surface);border-top:1px solid var(--ds-border);color:var(--ds-text)}
+body .al-menu-pop,body .apb-menu{border-radius:16px;border:1px solid var(--ds-border);box-shadow:var(--ds-elev-2);background:var(--ds-surface)}
+/* editor / notes / forms */
+body .editor,body .editor-wrap{background:var(--ds-surface);border:1px solid var(--ds-border);border-radius:var(--ds-r-lg)}
+body .fmt button{min-width:44px;min-height:44px;border-radius:10px;color:var(--ds-text)}
+body .fmt button.on,body .fmt button[aria-pressed="true"]{background:var(--ds-primary-soft);color:var(--ds-primary)}
+body .pf-avatar{background:linear-gradient(135deg,var(--ds-primary),#4B3A9A);color:#fff}
+
+/* ---------- P6.5 floaters: slots without f100, timer included -------- */
+:root{--ds-content-clear:calc(var(--ds-fab-slot-1) + var(--ds-fab-size) + 10px)}
+body .fp-root{inset-inline-start:var(--ds-fab-edge);inset-inline-end:auto;bottom:var(--ds-fab-base);z-index:calc(var(--ds-z-fab) - 4)}
+body .fp-bubble{background:radial-gradient(circle at 30% 25%,#9B82F0,var(--ds-primary) 55%,#2A1B5E)!important;box-shadow:var(--ds-elev-3)}
+body .fp-root.is-break .fp-bubble{background:radial-gradient(circle at 30% 25%,#2CC3A2,var(--ds-success-strong) 55%,#064E3B)!important}
+body .fp-panel{background:var(--ds-surface);color:var(--ds-text);border:1px solid var(--ds-border);border-radius:18px;box-shadow:var(--ds-elev-3);max-width:calc(100vw - 24px)}
+body #apex-autosave-pill{bottom:calc(var(--ds-fab-slot-1) + var(--ds-fab-size) + 10px)!important;inset-inline-start:var(--ds-fab-edge)!important;background:var(--ds-surface)!important;color:var(--ds-text)!important;border:1px solid var(--ds-border)!important;box-shadow:var(--ds-elev-2)!important;max-width:calc(100vw - 24px)}
+body #toasts{bottom:calc(var(--ds-fab-slot-2) + 56px);max-width:calc(100vw - 24px);inset-inline:12px;margin-inline:auto;width:fit-content}
+body .toast{background:#25334A;color:#fff;border-radius:14px;box-shadow:var(--ds-elev-3)}
+:root[data-theme="dark"] body .toast{background:var(--ds-surface-2);color:var(--ds-text);border:1px solid var(--ds-border)}
+
+/* ---------- P6.6 device adaptation: every bar/button/menu ------------ */
+/* global guards: nothing clipped, nothing forces page width */
+body img,body video,body iframe{max-width:100%}
+body .card,body .tile,body .list-item,body .btn{overflow-wrap:anywhere}
+body .toolbar,body .pdf-bar,body .ppt-bar,body .axc-acts,body .crumbs{flex-wrap:wrap}
+body table.t{display:block;overflow-x:auto;max-width:100%}
+#main{scroll-padding-bottom:var(--ds-content-clear)}
+/* bottom nav: 6 destinations fit every phone; tablet = centred, not stretched */
+#bottomnav button{min-height:56px;min-width:0;padding:6px 2px}
+#bottomnav button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.72rem}
+@media(max-width:380px){#bottomnav button span{font-size:.66rem}#bottomnav button svg.ic{width:22px;height:22px}}
+@media(min-width:641px) and (max-width:1100px) and (orientation:portrait){
+  #bottomnav{justify-content:center;gap:6px;padding-inline:16px}
+  #bottomnav button{flex:0 1 132px;min-height:60px}
+  #bottomnav button span{font-size:.8rem}
+  #main{padding:24px 28px var(--ds-content-clear)}
+  .grid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid.cols-3,.grid.cols-4,.grid.auto{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .modal{width:min(640px,100%)}
+}
+/* small phone ≤380 / phone ≤600 */
+@media(max-width:600px){
+  #main{padding:16px 14px var(--ds-content-clear)}
+  .grid{gap:13px}
+  .grid.cols-3,.grid.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .page-head{gap:10px;margin-bottom:16px}
+  .toolbar>*{min-width:0}
+  .toolbar .btn{flex:1 1 auto}
+  .modal .actions .btn{flex:1 1 130px}
+}
+@media(min-width:390px) and (max-width:600px){.grid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:380px){
+  :root{--ds-fab-edge:10px;--ds-fab-size:50px}
+  #main{padding-inline:12px}.card{padding:15px}h1{font-size:22px}
+  .grid.cols-2{grid-template-columns:minmax(0,1fr)}
+  body .btn{padding-inline:14px}
+}
+/* tablet landscape 901–1280: slim sidebar, 3–4 cols, no wasted band */
+@media(min-width:901px) and (max-width:1280px) and (orientation:landscape){
+  :root{--sidebar-w:216px}
+  #main{padding:22px 24px var(--ds-content-clear)}
+  .grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .grid.auto{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+  .split{grid-template-columns:280px minmax(0,1fr)}
+}
+/* laptop >1280: breathe, cap line length, hover only where real */
+@media(min-width:1281px){
+  #main{padding:28px 40px var(--ds-content-clear)}
+  #view{max-width:1280px}
+  .grid.auto{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+  .modal{width:min(720px,100%)}.modal.wide{width:min(920px,100%)}
+}
+@media(hover:hover){
+  body .list-item:hover,body .tile:hover,body .deck-row:hover{border-color:color-mix(in srgb,var(--ds-primary) 35%,var(--ds-border))}
+  body .more-row:hover{background:color-mix(in srgb,var(--ds-primary) 14%,var(--ds-surface))}
+}
+/* short landscape (phone rotated): compact chrome, content wins */
+@media(orientation:landscape) and (max-height:520px){
+  :root{--bottom-h:54px;--ds-fab-size:48px;--ds-fab-base:calc(10px + env(safe-area-inset-bottom))}
+  #bottomnav button{min-height:50px}
+  .hero{padding:16px 20px}.modal{max-height:94dvh}
+  #main{padding-top:14px}
+}
+@media print{body .fp-root{display:none!important}}
+/* P6.7 measured fixes (CDP 360–1280): profile tabs were cut off-screen
+   in a scroll strip; FAB sizes differed at phone-s. Tabs wrap instead
+   of clipping; every FAB shares --ds-fab-size. */
+@media(max-width:600px){
+  body .tabs{flex-wrap:wrap;overflow-x:visible}
+  body .tabs .tab{flex:1 1 40%;min-width:0}
+}
+body #apex-ai-fab{
+  width:var(--ds-fab-size)!important;height:var(--ds-fab-size)!important;
+  min-width:var(--ds-fab-size)!important;min-height:var(--ds-fab-size)!important}
+/* P6.8 Fariss 2026-12-23: «بدل زر ز عايز زر يكون زولاي» — the Zolai
+   floater is a labelled pill, same function/drag/slot, every device.
+   Height stays --ds-fab-size so the stack slots do not move. */
+
+/* P6.1b: while Anatomy Studio is present but still building (slow GLB),
+   legacy chrome stays hidden past the 2.2s no-studio fallback. */
+body .an-root.ds-an-waiting:not(.an-studio-root) .an-nav,
+body .an-root.ds-an-waiting:not(.an-studio-root) .an>.an-bar,
+body .an-root.ds-an-waiting:not(.an-studio-root) .an>div:not(.an-stage):not(.an-card),
+body .an-root.ds-an-waiting:not(.an-studio-root) .apex238-top,
+body .an-root.ds-an-waiting:not(.an-studio-root) .an-card{animation:none;visibility:hidden}
+
+/* ---------- v5.317 home fix (Fariss screenshot 2026-12-23) ----------
+   Root cause of the two blank white hero buttons: the global
+   `body .btn.ghost{background:var(--ds-surface)}` painted them white
+   while `.hero .btn.ghost{color:#fff}` kept the label white.
+   Hero ghost buttons are translucent-on-navy with white text/icon. */
+body .hero .btn.ghost{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.55);box-shadow:none}
+body .hero .btn.ghost:hover,body .hero .btn.ghost:active{background:rgba(255,255,255,.24);color:#fff;border-color:#fff}
+body .hero .btn.ghost .ic,body .hero .btn.ghost svg{color:#fff;stroke:currentColor}
+body .hero .btn:focus-visible{outline:3px solid #fff;outline-offset:2px}
+/* Timer/floaters never cover content on phone/tablet-portrait: reserve
+   a real 60px dock strip between the scrolling main and bottom nav,
+   and park every floater in that strip in one row. Scrolling cards
+   (e.g. «موجز اليوم») pass above the strip, never under a floater.
+   Readers/Mind Studio/focus keep full height (floaters hidden there). */
+@media (max-width:900px),(orientation:portrait) and (max-width:1100px){
+  /* v5.350 Fariss: no reserved strip under content («سطر تحت بخفي
+     المساحة») — main takes all space above the bottom bar. */
+  body:not(.focus-mode) #app{grid-template-rows:minmax(0,1fr) var(--bottom-h)}
+  body:not(.focus-mode) #bottomnav{grid-row:2}
+  body:not(.focus-mode):not(.apex-mindstudio-open):not(:has(.pdf-viewer,.ppt-viewer)) #main{padding-bottom:24px;scroll-padding-bottom:24px}
+  body .fp-root,body #apex-ai-fab,body .a233-launch{
+    bottom:calc(var(--bottom-h,68px) + 8px + env(safe-area-inset-bottom))!important}
+  body .fp-root{inset-inline-start:12px;inset-inline-end:auto;width:44px;height:44px}
+  body #apex-ai-fab{inset-inline-end:104px!important;width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important}
+  body .a233-launch{inset-inline-end:156px!important;min-height:44px;height:44px;padding-inline:12px}
+  body #apex-autosave-pill{bottom:calc(var(--bottom-h,68px) + 64px + env(safe-area-inset-bottom))!important}
+  body #toasts{bottom:calc(var(--bottom-h,68px) + 64px)}
+}
+@media (max-width:380px){
+  body #apex-ai-fab{inset-inline-end:96px!important}
+  body .a233-launch{inset-inline-end:148px!important;padding-inline:9px;font-size:.82rem}
+}
+
+/* ---------- v5.318 RTL/overflow guard (Fariss screenshot) ----------
+   No screen may extend past either viewport edge. Flex/grid children
+   may shrink; media and long words stay inside their containers.
+   Intentional horizontal scrollers keep their own overflow-x:auto. */
+html,body{max-width:100%;overflow-x:clip}
+*,*::before,*::after{box-sizing:border-box}
+img,video,canvas,svg,iframe{max-width:100%}
+#app,#main,.modal,.modal-back,.sheet,.panel,.card{min-width:0;max-width:100vw}
+.modal{overflow-x:hidden}
+.row,.toolbar,.actions,.chips,.tabs{min-width:0;max-width:100%}
+.row>*,.toolbar>*,.actions>*,.chips>*,.tabs>*{min-width:0}
+input,textarea,select,button{max-width:100%}
+pre,code{overflow-wrap:anywhere}
+
+/* ---------- v5.322 bottom icons (Fariss screenshots) ----------
+   «الايقونات تحت» + «اخفي زر تفوق» + «زولاي مغطي الذكاء الاصطناعي»:
+   root cause — the new #amr-fab pill was never in the measured stack,
+   so it sat at bottom:84 over the AI FAB dock slot. Now: Excellence
+   hidden, one dock row (timer inline-start, AI then Zolai inline-end,
+   no overlap), desktop stack slots include #amr-fab. */
+body #apex233-btn,body .a233-launch{display:none!important}
+body #amr-fab{
+  inset-inline-end:var(--ds-fab-edge)!important;
+  bottom:var(--ds-fab-base)!important;z-index:var(--ds-z-fab)!important;
+  height:var(--ds-fab-size);min-height:var(--ds-fab-size)}
+body:has(.modal-back) #amr-fab,body:has(#amr-panel.open) #apex-ai-fab,
+body:has(#amr-panel.open) .fp-root{display:none!important}
+@media (max-width:900px),(orientation:portrait) and (max-width:1100px){
+  body #amr-fab{
+    bottom:calc(var(--bottom-h,68px) + 8px + env(safe-area-inset-bottom))!important;
+    inset-inline-end:12px!important;height:44px!important;min-height:44px!important;
+    min-width:76px!important;padding-inline:14px!important;font-size:15px!important}
+  body #apex-ai-fab{inset-inline-end:100px!important}
+  body .fp-root{inset-inline-start:12px!important;inset-inline-end:auto!important;
+    bottom:calc(var(--bottom-h,68px) + 8px + env(safe-area-inset-bottom))!important}
+  body .axo-mini{bottom:calc(var(--bottom-h,68px) + 60px + env(safe-area-inset-bottom))!important;
+    inset-inline-end:12px!important}
+}
+@media (max-width:380px){
+  body #amr-fab{min-width:70px!important;padding-inline:10px!important}
+  body #apex-ai-fab{inset-inline-end:92px!important}
+}
+
+/* v5.322: one Muse pill alone — legacy Zolai floater stays hidden */
+
+/* v5.385 Fariss: «الشاشات كلها تحت بقت ما بتنزل» — every screen must
+   scroll down. Root risk: #app grid row was plain 1fr (min = content),
+   so #main could grow past the viewport instead of scrolling inside it,
+   body overflow:hidden clipped the rest. Pin the shell to 100dvh with a
+   minmax(0,1fr) row and make #main a real touch scroller on every route
+   except reader/split/anatomy, which own their internal scrollers. */
+html,body{height:100dvh}
+#app{height:100dvh;grid-template-rows:minmax(0,1fr)}
+#main{min-height:0;height:100%;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain}
+body:not(:has(.doc-split)):not(.apex-split-on):not(.anatomy-route) #main{overflow-y:auto!important}
+@media (max-width:900px),(orientation:portrait) and (max-width:1100px){
+  #app{grid-template-rows:minmax(0,1fr) var(--bottom-h)}
+  body.anatomy-route #app{grid-template-rows:minmax(0,1fr)}
+  #main{grid-row:1}
+  #bottomnav{grid-row:2}
+}
+/* v5.392 Fariss: bottom toolbar must never float above the keyboard.
+   While a text field is focused / visualViewport shrinks (keyboard open),
+   hide the bottom nav and give its row to content; it returns on close. */
+@media (max-width:900px),(orientation:portrait) and (max-width:1100px){
+  body.apex-kb-open #bottomnav{display:none!important}
+  body.apex-kb-open:not(.focus-mode) #app{grid-template-rows:minmax(0,1fr) 0}
+  body.apex-kb-open .fp-root,body.apex-kb-open #apex-ai-fab,body.apex-kb-open .a233-launch{display:none!important}
+}
+
+/* v5.392 Fariss: rectangle list view — wide full-width cards, full name */
+.grid.listview{grid-template-columns:minmax(0,1fr)!important;gap:10px}
+.listview .tile{display:flex!important;align-items:stretch;width:100%;min-height:84px}
+.listview .tile .cover{width:84px;min-width:84px;height:auto;min-height:84px;border-radius:0}
+.listview .tile .body{flex:1;min-width:0;padding:12px 14px}
+.listview .tile .body b.ellipsis{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;word-break:break-word;line-height:1.5}
+.listview .tile .aibtn{position:static;flex:none;align-self:center;margin-inline:8px}
+.listview .tile .fav-badge{align-self:flex-start;margin-top:10px}
