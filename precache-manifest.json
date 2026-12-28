@@ -1,9 +1,9 @@
 [
  {
   "u": "./index.html",
-  "h": "141dc232627bb0d054fd81baff3ffe0786e265ada98b911d9dddfd4f451c985c",
-  "s": 141112,
-  "gz": 41752,
+  "h": "bfea6905e1b8c335d4e2ceca98f1ca06211cf0cae48f986598bef75e8824dbb0",
+  "s": 141155,
+  "gz": 41755,
   "g": "shell"
  },
  {
@@ -29,9 +29,9 @@
  },
  {
   "u": "./apex-ui-v5419.css",
-  "h": "30ae421abc0f2f1f48d8f8d963fc975dfff225dbab4e752abda412e7a61cea88",
-  "s": 14581,
-  "gz": 4671,
+  "h": "62b97110119e59fb1e4829f05499f377d41978da3c2ce5aa16edc3994382e85e",
+  "s": 22850,
+  "gz": 7554,
   "g": "critical"
  },
  {
@@ -267,9 +267,9 @@
  },
  {
   "u": "./apex-core.js",
-  "h": "4c855cf807df28a459cb59507220e599bfd074822e23386550d84c7191ca6278",
-  "s": 283001,
-  "gz": 91112,
+  "h": "17ce044225ae21be73ab61692456f74f7f4dac7145dfbe9298b8c94214b5b7ae",
+  "s": 283086,
+  "gz": 91151,
   "g": "critical"
  },
  {
@@ -638,9 +638,9 @@
  },
  {
   "u": "./mind-studio.html",
-  "h": "eb38a71ee6fe17d3a7df810d16cb66a8ebcd559b73bd4e54166402c3a4dd3114",
-  "s": 114557,
-  "gz": 35484,
+  "h": "71ae5de28f6ac075272fec0b333b39a33b7d7c02d8f482053241789ae9df9451",
+  "s": 114814,
+  "gz": 35544,
   "g": "optional"
  },
  {
@@ -659,9 +659,9 @@
  },
  {
   "u": "./apex-muse.js",
-  "h": "7cbcc3030fb8bd990f29626c25fec771b796c5ac8d6b1b0c5731eb88e9a73b2f",
-  "s": 183187,
-  "gz": 53105,
+  "h": "083faab1995d296152050028574e24755fd1a865ca9569ee5ebae9ca1be260ee",
+  "s": 189360,
+  "gz": 54963,
   "g": "optional"
  },
  {
