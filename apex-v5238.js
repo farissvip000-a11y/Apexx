@@ -21,6 +21,7 @@
 
   function visible(n) {
     if (!n || n.hidden) return false;
+    if (n.closest && n.closest('[hidden]')) return false; /* .33: card inside a tray-hidden panel is not visible; counting it closed the drawer the user just opened */
     var s = getComputedStyle(n);
     return s.display !== 'none' && s.visibility !== 'hidden'; // panel itself may be display:none until .has — rects would deadlock
   }
@@ -42,25 +43,9 @@
     // requires the built object, so a half-built chrome self-heals.
     root.dataset.apex238 = '1';
     var pref = load();
-    var top = el('div', 'apex238-top');
-    top.append(el('span', 'apex238-title', L('🧍 المجسم أولًا', '🧍 Model first')));
-    var navBtn = btn(pref.navFold ? L('☰ الأنظمة', '☰ Systems') : L('✕ طي الأنظمة', '✕ Fold systems'), function () {
-      var on = root.classList.toggle('apex238-navfold'); save({ navFold: on });
-      navBtn.textContent = on ? L('☰ الأنظمة', '☰ Systems') : L('✕ طي الأنظمة', '✕ Fold systems'); refit();
-    });
-    var viewBtn = btn(L('🧭 الاتجاهات', '🧭 Views'), function () {
-      var dock = root.querySelector('.apex238-viewdock');
-      if (dock) { var on = dock.classList.toggle('open'); viewBtn.setAttribute('aria-expanded', String(on)); refit(); }
-    });
-    viewBtn.setAttribute('aria-expanded', 'false');
-    var onlyBtn = btn(L('⛶ المجسم فقط', '⛶ Model only'), function () {
-      var on = root.classList.toggle('apex238-modelonly');
-      onlyBtn.textContent = on ? L('☰ إظهار الأزرار', '☰ Show buttons') : L('⛶ المجسم فقط', '⛶ Model only');
-      save({ modelOnly: on }); refit();
-    });
-    /* v5.377 Fariss: folding the explanation cancels it entirely — it
-       never reappears on a new tap/selection. Only the user re-enables
-       it, via this one button, and the choice persists. */
+    /* Fariss 2026-12-29: hidden old studio deleted — the old top strip
+       (fold/views/model-only) was display:none under the calm studio yet
+       still built every entry. Only the explanation panel remains. */
     var explainBtn = btn(L('☰ تشغيل الشرح', '☰ Show explanation'), function () {
       save({ explainOff: false });
       root.classList.remove('apex238-explainoff');
@@ -68,11 +53,6 @@
       sync(); refit();
     });
     explainBtn.hidden = !pref.explainOff;
-    top.append(navBtn, viewBtn, onlyBtn, explainBtn);
-    root.prepend(top);
-    if (pref.navFold) root.classList.add('apex238-navfold');
-    if (pref.modelOnly) { root.classList.add('apex238-modelonly'); onlyBtn.textContent = L('☰ إظهار الأزرار', '☰ Show buttons'); }
-
     var panel = el('section', 'apex238-panel');
     panel.setAttribute('aria-label', L('لوحة الشرح — خارج منطقة المجسم', 'Explanation panel — outside the model area'));
     var bar = el('div', 'apex238-panelbar');
@@ -90,24 +70,12 @@
       if (root._apex238 && root._apex238.explainBtn) root._apex238.explainBtn.hidden = false;
       sync(); refit();
     });
-    bar.append(title, expandBtn, foldBtn);
+    bar.append(title, explainBtn, expandBtn, foldBtn);
     panel.append(bar);
     var toasts = el('div', 'apex238-toasts');
     root.append(panel, toasts);
     if (pref.explainOff) root.classList.add('apex238-explainoff');
-    root._apex238 = { top: top, panel: panel, panelTitle: title, toasts: toasts, explainBtn: explainBtn };
-  }
-
-  function ensureViewDock(root) {
-    var wrap = root.querySelector('.an'); if (!wrap) return null;
-    var dock = wrap.querySelector('.apex238-viewdock');
-    if (!dock) {
-      dock = el('div', 'apex238-viewdock');
-      dock.setAttribute('aria-label', L('أزرار الاتجاه — خارج منطقة المجسم', 'View buttons — outside the model area'));
-      var stage = wrap.querySelector('.an-stage');
-      if (stage) stage.after(dock); else wrap.prepend(dock);
-    }
-    return dock;
+    root._apex238 = { panel: panel, panelTitle: title, toasts: toasts, explainBtn: explainBtn };
   }
 
   function sync() {
@@ -118,14 +86,12 @@
     try {
       ensureChrome(root);
       var ui = root._apex238;
-      if (!ui || !ui.top || !ui.panel) return; // chrome not built yet; next mutation retries
-      var dock = ensureViewDock(root);
-      // view buttons + cube + exit + spotter toggle: reserved rows only
-      if (dock) root.querySelectorAll('.an-stage .an-views,.an-stage .an-cube-wrap').forEach(function (n) { dock.append(n); });
-      root.querySelectorAll(':scope > .an-exit,:scope > .an-spotter-toggle').forEach(function (n) { ui.top.append(n); });
-      // load pill: out of the stage, into the reserved top strip
+      if (!ui || !ui.panel) return; // chrome not built yet; next mutation retries
+      /* view buttons + cube live in the Tools drawer (studio files them);
+         no viewdock layer is built here. */
+      // load pill: out of the stage, into its own in-flow row (never hidden)
       var pill = root.querySelector('.an-load-pill');
-      if (pill && pill.parentElement !== ui.top) ui.top.append(pill);
+      if (pill && pill.parentElement !== root) root.prepend(pill);
       // toasts: reserved row
       var toasts = document.getElementById('toasts');
       if (toasts && toasts.parentElement !== ui.toasts) ui.toasts.append(toasts);
@@ -134,27 +100,56 @@
         if (n.parentElement !== ui.panel) ui.panel.append(n);
       });
       document.querySelectorAll('body > .apex235-sheet,body > .modal-back').forEach(function (n) { ui.panel.append(n); });
-      // mutual exclusion: a sheet/modal wins; card/lists wait underneath
-      var winner = ui.panel.querySelector('.apex235-sheet,.modal-back');
+      /* ONE owner of the bottom panel (Fariss 2026-12-30 .30 screenshot:
+         explanation bar + Deltoid card text stacked over each other).
+         Exactly one candidate shows: sheet/modal > card > list > spotter.
+         Others wait suppressed and return when the winner closes. */
+      var cands = [...ui.panel.querySelectorAll(PANEL_SEL)].filter(function (n) {
+        return !n.hidden && (visible(n) || n.dataset.apex238Suppressed);
+      });
+      var pick = function (sel) { return cands.find(function (n) { return n.matches(sel); }); };
+      var winner = pick('.apex235-sheet,.modal-back') || pick('.an-card') ||
+        pick('.an-list') || cands[0] || null;
       var explainOff = !!load().explainOff;
       if (ui.explainBtn) ui.explainBtn.hidden = !explainOff;
       root.classList.toggle('apex238-explainoff', explainOff);
-      var anyVisible = false, titleText = '';
+      var anyVisible = false, titleText = '', cardVisible = false;
       ui.panel.querySelectorAll(PANEL_SEL).forEach(function (n) {
-        var suppress = explainOff || (winner && n !== winner && !n.classList.contains('apex235-sheet') && !n.classList.contains('modal-back'));
+        var suppress = (explainOff && !n.classList.contains('an-card') && !n.classList.contains('an-list')) || (winner && n !== winner);
         if (suppress && visible(n)) { n.dataset.apex238Suppressed = '1'; n.style.display = 'none'; }
         else if (!suppress && n.dataset.apex238Suppressed) { delete n.dataset.apex238Suppressed; n.style.display = ''; }
         if (visible(n)) {
           anyVisible = true;
+          if (n.classList.contains('an-card')) cardVisible = true;
           if (!titleText) {
             var h = n.querySelector('.apex235-head b,.an-card b,h3,h4');
             titleText = (h && h.textContent.trim()) || n.getAttribute('aria-label') || '';
           }
         }
       });
+      /* Fariss 2026-12-29: tapped Flexor carpi radialis, label showed but
+         no card — the open Layers drawer squeezed/covered the card row.
+         Selecting a structure closes drawers so the card is on screen. */
+      /* .37 Fariss «بطاقة العضلات وين»: drawer open => panel hidden-held;
+         tapping a muscle then put the fresh card inside the hidden panel
+         and it never showed. A CHANGED card signature wins over the
+         drawer; an unchanged card does not fight a drawer the user just
+         opened. */
+      var cardEl = ui.panel.querySelector('.an-card:not([hidden])');
+      var cardSig = cardVisible && cardEl ? (cardEl.textContent || '').trim().slice(0, 120) : '';
+      if (cardSig && cardSig !== ui._cardSig) {
+        ui._cardSig = cardSig;
+        if (ui.panel.hidden && ui.panel.dataset.heldByDrawer) {
+          ui.panel.hidden = false; delete ui.panel.dataset.heldByDrawer;
+        }
+      } else if (cardSig) ui._cardSig = cardSig;
+      if (anyVisible && !ui.panel.hidden) root.querySelectorAll('.an-drawer:not([hidden])').forEach(function (d) { /* one bottom owner: panel xor drawer */
+        d.hidden = true;
+        root.querySelectorAll('.an-tray button[aria-pressed="true"]').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+      });
       ui.panel.classList.toggle('has', anyVisible);
       root.classList.toggle('apex238-panelopen', anyVisible);
-      if (titleText) ui.panelTitle.textContent = titleText.slice(0, 60);
+      ui.panelTitle.textContent = L('الشرح', 'Explanation'); /* Fariss 2026-12-29: panel bar copied the card title — motion panel heading appeared twice */
       if (anyVisible !== lastPanelHas) { lastPanelHas = anyVisible; refit(); }
     } finally { syncing = false; }
   }
@@ -166,7 +161,7 @@
     if (!cv) return { ok: false, reason: 'no-canvas' };
     var c = cv.getBoundingClientRect();
     var bad = [];
-    document.querySelectorAll('.an-root button,.an-root input,.an-root select,.an-root .an-card,.an-root .an-list,.an-root .apex235-sheet,.an-root .an-nav,.an-root .an-bar,.an-root .an-oldtools,#toasts .toast,.modal-back')
+    document.querySelectorAll('.an-root button,.an-root input,.an-root select,.an-root .an-card,.an-root .an-list,.an-root .apex235-sheet,#toasts .toast,.modal-back')
       .forEach(function (n) {
         if (!visible(n) || n.closest('.an-stage')) return;
         var r = n.getBoundingClientRect();
@@ -287,7 +282,7 @@
     EXTRA_Q.forEach(function (q) { V.EXAM_Q.push(q); });
   }
   function ensureChip() {
-    var tools = document.querySelector('.an-root .an-oldtools .apex235-tools');
+    var tools = document.querySelector('.an-root .apex235-tools');
     if (!tools || tools.dataset.apex238) return;
     tools.dataset.apex238 = '1';
     var chip = btn(L('🧩 جذور وأسئلة موسعة', '🧩 More roots & questions'), function () {
@@ -324,7 +319,15 @@
     // structural changes outside it can create a new overlay to relocate.
     var relevant = muts.some(function (m) {
       var t = m.target;
+      /* perf (Fariss: buttons hang): label/canvas/tray/drawer churn inside
+         the stage must never trigger a full panel sync + getComputedStyle. */
+      if (t && t.closest && t.closest('.an-stage,.an-tray,.an-drawer') &&
+          !(m.type === 'attributes' && m.attributeName === 'hidden' && t.matches && t.matches('.an-card,.an-list'))) return false;
       if (t && t.closest && t.closest('.apex238-panel')) {
+        /* Fariss 2026-12-29 root cause: the card already lives inside the
+           panel, so choose() unhiding it mutated only inside the panel and
+           was ignored — sync never ran, panel.has stayed off, no card. */
+        if (m.type === 'attributes' && m.attributeName === 'hidden' && t.matches && t.matches('.an-card,.an-list')) return true;
         return [...m.addedNodes].some(function (n) { return n.nodeType === 1 && n.matches && n.matches('.apex235-sheet,.modal-back'); });
       }
       return true;
@@ -661,7 +664,7 @@
   }
 
   function ensureHeartChip() {
-    var tools = document.querySelector('.an-root .an-oldtools .apex235-tools');
+    var tools = document.querySelector('.an-root .apex235-tools');
     if (!tools || tools.dataset.apex238heart) return;
     tools.dataset.apex238heart = '1';
     var chip = btn(L('❤️ قلب يضخ ووظائف', '❤️ Beating heart & functions'), openHeart);

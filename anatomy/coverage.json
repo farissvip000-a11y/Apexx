@@ -1,0 +1,86 @@
+{
+ "version": "anatomy-zanatomy-v1 (Z-Anatomy CC BY-SA 4.0; sensory + lower-exact as noted; female model cancelled by owner order)",
+ "elements": 3398,
+ "concepts": 1655,
+ "model_ar": "النموذج: Z-Anatomy (CC BY-SA 4.0، مشتق من BodyParts3D © DBCLS) — 3,398 تركيبًا مسمى عربيًا وإنجليزيًا، منها الحسي والطرف السفلي الدقيق. الأسماء تظهر بعد الضغط فقط.",
+ "model_en": "Model: Z-Anatomy (CC BY-SA 4.0, derived from BodyParts3D © DBCLS) — 3,398 structures named in Arabic and English, incl. sensory and exact lower limb. Names appear only after tapping.",
+ "systems": [
+  {
+   "system": "cardiovascular",
+   "elements": 666,
+   "tris_full": 298443
+  },
+  {
+   "system": "digestive",
+   "elements": 65,
+   "tris_full": 113854
+  },
+  {
+   "system": "endocrine",
+   "elements": 7,
+   "tris_full": 3256
+  },
+  {
+   "system": "joints",
+   "elements": 413,
+   "tris_full": 150015
+  },
+  {
+   "system": "lower-exact",
+   "elements": 176,
+   "tris_full": 76945
+  },
+  {
+   "system": "lymphatic",
+   "elements": 163,
+   "tris_full": 61264
+  },
+  {
+   "system": "muscles",
+   "elements": 683,
+   "tris_full": 771630
+  },
+  {
+   "system": "nervous",
+   "elements": 582,
+   "tris_full": 519386
+  },
+  {
+   "system": "respiratory",
+   "elements": 36,
+   "tris_full": 57087
+  },
+  {
+   "system": "sensory",
+   "elements": 59,
+   "tris_full": 99826
+  },
+  {
+   "system": "skeleton",
+   "elements": 277,
+   "tris_full": 339941
+  },
+  {
+   "system": "skin",
+   "elements": 254,
+   "tris_full": 49249
+  },
+  {
+   "system": "urinary",
+   "elements": 17,
+   "tris_full": 7811
+  }
+ ],
+ "gaps": [
+  {
+   "ar": "لا فراغات هندسية: فحص طبقة طبقة 2026-12-29 — 3,398 عنصرًا فريدًا كلها مسماة، بلا عناصر فارغة أو مكررة، وحزم الهاتف LOD1 تحمل نفس العناصر. حدود معلنة: الوصف الخاص بغير العضلات عام للنوع/الجهاز وموسوم، والتقشير تصنيف عمق تشريحي لا طبقات مرسومة من المصدر.",
+   "en": "No geometry gaps: layer-by-layer audit 2026-12-29 — 3,398 unique named elements, none empty or duplicated, LOD1 phone packs carry the same elements. Declared limits: non-muscle descriptions are type/system-general and labelled; peeling is anatomical depth classification, not source-drawn layers."
+  }
+ ],
+ "terminology_ar": "الأسماء العربية: ٥٥٩ اسمًا موثّقًا قاموسيًا (٢٥٫١٪) و١٦٦٥ اسمًا قياسيًا مركّبًا بقواعد التسمية التشريحية العربية (٧٤٫٩٪) وصفر أسماء مقترحة آليًا دون قاعدة. الشارة على بطاقة كل جزء توضح حالته؛ «معتمد» لا تُستخدم قبل مراجعة بشرية طبية.",
+ "terminology_en": "Arabic names: 559 dictionary-documented (25.1%) and 1,665 standard composed by Arabic anatomical naming rules (74.9%), zero rule-less machine suggestions. Each tap card shows its status badge; \"approved\" is never used before human medical review.",
+ "provenance_ar": "كل رابط في سلسلة «جزء من» موسوم بمصدره: رسمي (علاقة BodyParts3D الرسمية، ١٢٥٨ رابطًا)، مشتق (عبور انتقالي من علاقات رسمية، ٤٦٤٥)، تصفحي (تجميع للعرض فقط، ٣٥٣٢). علاقات التصنيف IS-A تظهر منفصلة ولا تُقدَّم أبدًا كعلاقة جزء.",
+ "provenance_en": "Every part-of chain link is provenance-tagged: official (BodyParts3D PART-OF relation, 1,258 links), derived (transitive closure of official relations, 4,645), browsing (display grouping only, 3,532). IS-A classification is shown separately and never presented as part-of.",
+ "datamodel_ar": "٢٢٢٤ عنصرًا هندسيًا مقابل ١٦٥٥ مفهوم FMA: ٢٤٠ مفهومًا لها أكثر من عنصر (٨٠٩ عناصر) لأن الأزواج الثنائية (يمين/يسار) والهندسات المجزأة تشترك في مفهوم FMA واحد. التفاصيل في DATA-MODEL.md.",
+ "datamodel_en": "2,224 geometry elements vs 1,655 FMA concepts: 240 concepts have multiple elements (809 elements) because bilateral pairs and segmented geometries share one FMA concept. Details in DATA-MODEL.md."
+}

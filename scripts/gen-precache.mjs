@@ -1,7 +1,7 @@
 // gen-precache.mjs — يولّد قائمة precache بالهاشات من ملفات Test الفعلية
 // ويحقنها في service-worker.js بين العلامتين. الاستعمال:
 //   node gen-precache.mjs <TestRoot> <swPath>
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -10,18 +10,55 @@ const [root, swPath] = process.argv.slice(2);
 if (!root || !swPath) { console.error('usage: node gen-precache.mjs <TestRoot> <swPath>'); process.exit(2); }
 
 // القوائم المرجعية من SW الحالي (v5.254): CRITICAL + FILES
-const SHELL = ['./index.html', './manifest.json'];
-const CRITICAL = ['./apex-design.css', './apex-v5400.css', './apex-ui-v5419.css', './apex-v5233.css', './apex-v5233.js', './apex-v5234.css', './apex-v5234.js', './apex-v5235.css', './apex-v5235.js', './apex-v5236.css', './apex-v5236.js', './apex-v5237.css', './apex-v5237.js', './apex-v5238.css', './apex-v5238.js', './apex-v5241.css', './apex-v5241.js', './apex-v5244.css', './apex-v5244.js', './apex-v5251.css', './apex-v5251.js', './apex-v5254.js', './apex-teacher-local.js', './apex-device-functions.js', './apex-v5259.js', './apex-anatomy-overlay.js', './apex-parity.js', './apex-features100.js', './apex-design-system.js', './apex-anatomy-studio.js', './apex-controls-max.css', './apex-controls-max.js', './apex-anatomy-overlay-index.json', './sameh-overlay-map.json', './apex-gemini-gate.js', './apex-gemini-parallel.js', './apex-core.js', './apex-library.js', './apex-study.js', './apex-ai.js', './apex-pptx.js', './apex-vendor.js', './apex-voice.js', './apex-vt.js', './assets/vendor/pdfjs/wasm/jbig2.wasm', './assets/misc/inline-1.svg', './assets/icons/icon-maskable.svg'];
-const OPTIONAL = ['./apex-muscle-oi-data.js', './apex-anatomy-part-tools.js', './apex-anatomy-describe.js', './apex-anatomy-quality.js', './apex-term-lens.js', './apex-terms-anatomy.js', './apex-terms-physio.js', './apex-terms-pharm.js', './apex-terms-path.js', './apex-terms-clinical.js', './apex-terms-misc.js', './apex-voice-saver.js', './apex-video-link.js', './apex-notes-max.js', './apex-note-summon.js', './apex-pick-study.js', './apex-pick-video.js', './apex-vt-max.js', './apex-pick-anatomy-notes.js', './living-trial/vendor/three.module.js', './living-trial/vendor/addons/loaders/GLTFLoader.js', './living-trial/vendor/addons/controls/OrbitControls.js', './living-trial/vendor/addons/libs/meshopt_decoder.module.js', './living-trial/vendor/addons/utils/BufferGeometryUtils.js', './apex-quality.js', './apex-studio.js', './apex-ppt-design.js', './apex-decisive.js', './pdfjs-src.js', './icon-192.png', './icon-512.png', './video-translator.js', './audio-lecture.js', './social.js', './social-config.js', './audio-split.js', './assets/illustrations/empty-generic.svg', './assets/illustrations/empty-library.svg', './assets/illustrations/empty-flashcards.svg', './assets/illustrations/empty-planner.svg', './assets/illustrations/achievement.svg', './assets/illustrations/pomodoro.svg', './assets/illustrations/welcome.svg', './assets/icons/icon.svg', './assets/icons/logo.svg', './apex-ppt-studio.js', './mind-studio.html', './mind-parity-core.js', './apex-phase3.js', './apex-muse.js', './apex-chat-design.js', './apex-v5333.css', './apex-v5333.js', './apex-share-target.js', './apex-shortcuts.js', './apex-ink.js', './apex-google.js', './apex-generate.js', './apex-split.js', './apex-motivator.js', './apex-board-reference.jpg', './APEX-Muse-Connect-Instructions.md'];
-const ANATOMY_CORE = ['./anatomy/names.json', './anatomy/coverage.json', './anatomy/manifest.json', './anatomy/lower-limb.json', './anatomy/lower-audit.json', './anatomy/lower-page-audit.json', './anatomy/skeleton-skull-lod1.glb', './anatomy/skeleton-spine-lod1.glb', './anatomy/skeleton-thorax-lod1.glb', './anatomy/skeleton-upper-lod1.glb', './anatomy/skeleton-lower-lod1.glb', './anatomy/lower-exact-lod1.glb', './anatomy/muscles-leg-lod1.glb', './anatomy/cardio-vessels-lod1.glb', './anatomy/joints-lod1.glb', './anatomy/nervous-lod1.glb', './anatomy/lymphatic-lod1.glb', './anatomy/skin-lod1.glb', './anatomy/cardio-heart-lod1.glb', './anatomy/respiratory-lod1.glb', './anatomy/urinary-lod1.glb', './anatomy/digestive-lod1.glb', './anatomy/muscles-arm-lod1.glb',
-  // v5.255 merge fix: full-res counterparts of the core LOD1 packs. The viewer
-  // loads LOD1 then upgrades to full; without these precached, the upgrade
-  // leaked network attempts offline (offline-e2e open 4). Idle-time download,
-  // hash-reused across updates like the rest of the anatomy cache.
-  './anatomy/skeleton-skull.glb', './anatomy/skeleton-spine.glb', './anatomy/skeleton-thorax.glb', './anatomy/skeleton-upper.glb', './anatomy/skeleton-lower.glb', './anatomy/lower-exact.glb', './anatomy/muscles-leg.glb', './anatomy/cardio-vessels.glb', './anatomy/joints.glb', './anatomy/nervous.glb', './anatomy/lymphatic.glb', './anatomy/skin.glb', './anatomy/cardio-heart.glb', './anatomy/respiratory.glb', './anatomy/urinary.glb', './anatomy/digestive.glb', './anatomy/muscles-arm.glb',
-  // Fariss 2026-12-28: head/trunk muscles + sensory + endocrine were missing
-  // from offline anatomy, leaving cut-looking gaps offline. Complete packs:
-  './anatomy/endocrine-lod1.glb', './anatomy/endocrine.glb', './anatomy/muscles-head-lod1.glb', './anatomy/muscles-head.glb', './anatomy/muscles-trunk-lod1.glb', './anatomy/muscles-trunk.glb', './anatomy/sensory-lod1.glb', './anatomy/sensory.glb'];
+const SHELL = ['./index.html', './manifest.json', './build.json'];
+function walkHbd(dir, rel) {
+  const out = [];
+  for (const f of readdirSync(dir).sort()) {
+    const p = join(dir, f), r = rel + '/' + f;
+    if (statSync(p).isDirectory()) out.push(...walkHbd(p, r));
+    else out.push('./' + r);
+  }
+  return out;
+}
+const HBD_ALL = walkHbd(join(root, 'anatomy/hbd'), 'anatomy/hbd');
+const CRITICAL = ['./apex-design.css', './apex-v5400.css', './apex-ui-v5419.css', './apex-v5233.css', './apex-v5233.js', './apex-v5234.css', './apex-v5234.js', './apex-v5235.css', './apex-v5235.js', './apex-v5236.css', './apex-v5236.js', './apex-v5237.css', './apex-v5237.js', './apex-v5238.css', './apex-v5238.js', './apex-v5241.css', './apex-v5241.js', './apex-v5244.css', './apex-v5244.js', './apex-v5254.js', './apex-teacher-local.js', './apex-device-functions.js', './apex-v5259.js', './apex-anatomy-overlay.js', './apex-parity.js', './apex-features100.js', './apex-design-system.js', './apex-anatomy-studio.js', './apex-controls-max.css', './apex-controls-max.js', './apex-anatomy-overlay-index.json', './sameh-overlay-map.json', './apex-gemini-gate.js', './apex-gemini-parallel.js', './apex-core.js', './apex-library.js', './apex-study.js', './apex-ai.js', './apex-pptx.js', './apex-vendor.js', './apex-voice.js', './apex-vt.js', './apex-identity-search.js', './apex-hbd-motion.js', './apex-muscle-oi-data.js', './apex-motion-session.js', './apex-anatomy-part-tools.js', './apex-anatomy-peel.js', './apex-anatomy-latin.js', './apex-anatomy-describe.js', './apex-anatomy-quality.js', './apex-anatomy-complete.js',   /* .38 Fariss «الحركات كلها دايرة نت عايزها أوفلاين»: EVERY movement
+     core asset (both engines, all atlas layers .0/.1/.2, figures, names,
+     lazy chunks, fonts) is critical — downloaded once with the update
+     (~19.5MiB gz extra, one time), then all 59 movements and every layer
+     work fully offline. Auto-discovered so a new pack can never slip out. */
+  ...HBD_ALL,
+  './apex-muse.js', './assets/vendor/pdfjs/wasm/jbig2.wasm', './assets/misc/inline-1.svg', './assets/icons/icon-maskable.svg'];
+const OPTIONAL = ['./apex-term-lens.js', './apex-terms-anatomy.js', './apex-terms-physio.js', './apex-terms-pharm.js', './apex-terms-path.js', './apex-terms-clinical.js', './apex-terms-misc.js', './apex-voice-saver.js', './apex-video-link.js', './apex-notes-max.js', './apex-note-summon.js', './apex-pick-study.js', './apex-pick-video.js', './apex-vt-max.js', './apex-pick-anatomy-notes.js', './living-trial/vendor/three.module.js', './living-trial/vendor/addons/loaders/GLTFLoader.js', './living-trial/vendor/addons/controls/OrbitControls.js', './living-trial/vendor/addons/libs/meshopt_decoder.module.js', './living-trial/vendor/addons/utils/BufferGeometryUtils.js', './apex-quality.js', './apex-studio.js', './apex-ppt-design.js', './apex-decisive.js', './pdfjs-src.js', './icon-192.png', './icon-512.png', './video-translator.js', './audio-lecture.js', './social.js', './social-config.js', './audio-split.js', './assets/illustrations/empty-generic.svg', './assets/illustrations/empty-library.svg', './assets/illustrations/empty-flashcards.svg', './assets/illustrations/empty-planner.svg', './assets/illustrations/achievement.svg', './assets/illustrations/pomodoro.svg', './assets/illustrations/welcome.svg', './assets/icons/icon.svg', './assets/icons/logo.svg', './apex-ppt-studio.js', './mind-studio.html', './mind-parity-core.js', './apex-phase3.js', './apex-chat-design.js', './apex-v5333.css', './apex-v5333.js', './apex-share-target.js', './apex-shortcuts.js', './apex-home-shortcuts.js', './apex-ink.js', './apex-google.js', './apex-generate.js', './apex-split.js', './apex-motivator.js', './apex-board-reference.jpg', './APEX-Muse-Connect-Instructions.md'];
+// Fariss 2026-12-29 empty-model fix: LOD1 packs ARE the anatomy group
+// (viewer opens LOD1 first). Auto-download stays Wi-Fi-only in the page,
+// verify-only on cellular; the manual «تنزيل الناقص» button forces them.
+// Full-quality packs runtime-cache on demand. Status counts these 26.
+const ANATOMY_CORE = ['./anatomy/names.json', './anatomy/manifest.json', './anatomy/coverage.json', './anatomy/concepts.json', './anatomy/lower-limb.json',
+  ...readdirSync(join(root, 'anatomy')).filter((f) => f.endsWith('-lod1.glb')).sort().map((f) => './anatomy/' + f)];
+
+// v10 delivery fix (Fariss «ما وصلني» 2026-12-29): every publish MUST get a
+// unique SW build suffix. Plain '10' reused the same shell/critical cache
+// names for every same-day publish: installs overwrote the RUNNING caches
+// in place, a failed install rolled back (deleted) the live shell, and the
+// page could not tell builds apart. Displayed app version stays 10.
+{
+  let sw0 = readFileSync(swPath, 'utf8');
+  const m = sw0.match(/const SW_VERSION = '([0-9.]+)'/);
+  if (!m) throw new Error('SW_VERSION not found in SW');
+  const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const parts = m[1].split('.');
+  const next = (parts[1] === today) ? `10.${today}.${(+parts[2] || 0) + 1}` : `10.${today}.1`;
+  sw0 = sw0.replace(/const SW_VERSION = '[0-9.]+'/, `const SW_VERSION = '${next}'`);
+  writeFileSync(swPath, sw0);
+  const idxPath = join(root, 'index.html');
+  const idx = readFileSync(idxPath, 'utf8');
+  if (!/<meta name="apex-build" content="[0-9.]+"/.test(idx)) throw new Error('apex-build meta not found in index.html');
+  writeFileSync(idxPath, idx.replace(/<meta name="apex-build" content="[0-9.]+"/, `<meta name="apex-build" content="${next}"`).replace(/\?v=[0-9.]+(?=["'])/g, '?v=' + next));
+  // v10 delivery fix 3: tiny probe file the open app polls (bytes, not
+  // the 26KB SW script) to learn a new build exists.
+  writeFileSync(join(root, 'build.json'), JSON.stringify({ build: next, version: '10' }) + '\n');
+  console.log('SW_VERSION ->', next);
+}
 
 function entry(u, g) {
   const p = join(root, u.replace(/^\.\//, ''));

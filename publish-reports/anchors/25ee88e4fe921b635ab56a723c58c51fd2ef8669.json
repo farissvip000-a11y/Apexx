@@ -4,7 +4,7 @@
  "report_committed_at": "2026-12-31T03:41:20Z",
  "report_content_sha": "ad9b653162ba09c4de0a1dbbc9ad7f2807482d01af783c0d2eadcdb36c08edef",
  "report_blob_sha": "42fd68c69c760ce351a773537b46eb338ae9cf3d",
- "gate_checked_at": "2026-12-31T05:44:36.256388+02:00",
+ "gate_checked_at": "2026-12-31T05:41:23.057357+02:00",
  "verification": "publish gate read zolai contents+commits via API; server recomputes sha256+blob from publish-reports/<commit>.md",
  "anchored_by": "zolai-pat"
 }
