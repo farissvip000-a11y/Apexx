@@ -659,11 +659,7 @@
   var barEl = null;
   function renderBar() {
     css();
-    if (!barEl) {
-      barEl = document.createElement('nav');
-      barEl.className = 'aps-bar'; barEl.setAttribute('aria-label', 'أدوات مذاكرة');
-      document.body.appendChild(barEl);
-    }
+    if (!barEl) { applyPaper(); return; } /* Fariss 2026-12-29: no floating study bar is created at all */
     var reader = false; /* Fariss 2026-12-28: no floating study bar at all */
     /* Fariss 2026-12-28: «بنك أخطائي» و«بحث في كل الملفات» مخفيان نهائيًا
        من الواجهة؛ منطق الميزتين باقٍ في ApexPickStudy بلا زر ظاهر. */
@@ -694,12 +690,19 @@
   window.addEventListener('hashchange', refresh);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePanel(); });
   if (typeof MutationObserver !== 'undefined') {
-    new MutationObserver(function () {
-      /* only react to reader appearing/disappearing or paper class loss */
+    var pickQueued = false;
+    new MutationObserver(function (muts) {
+      /* perf root: coalesce + only reader arrivals matter */
+      var relevant = muts.some(function (m) { return [...m.addedNodes, ...m.removedNodes].some(function (n) {
+        return n.nodeType === 1 && (n.matches('.pdf-viewer,.ppt-viewer,.aps-paper') || n.querySelector('.pdf-viewer,.ppt-viewer')); }); });
+      if (!relevant || pickQueued) return;
+      pickQueued = true;
+      requestAnimationFrame(function () { pickQueued = false;
       var reader = !!readerRoot();
       var sig = inReader() ? 'reader' : 'global';
       if (!barEl || barEl.dataset.sig !== sig) { refresh(); return; }
       if (reader && paperOn() && !readerRoot().classList.contains('aps-paper')) applyPaper();
+      });
     }).observe(document.documentElement, { childList: true, subtree: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', renderBar);

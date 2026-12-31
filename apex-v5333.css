@@ -1,0 +1,211 @@
+/* APEX v5.333 — Fariss redesign: AI / Library / Exams clean, unified APEX
+   identity, organized, NO floating over content, strong contrast,
+   phone/tablet/laptop. No feature removed; layout only. */
+:root{--v33-ink:#101828;--v33-ink2:#344054;--v33-line:#D0D5DD;--v33-card:#FFFFFF;
+--v33-brand:#5838B5;--v33-brand2:#0EA5A4;--v33-amber:#B54708;--v33-rail:64px}
+:root{--v33-ink:var(--text,#101828);--v33-ink2:var(--text2,#344054);--v33-line:var(--border,#D0D5DD);--v33-card:var(--surface,#FFFFFF)}
+/* ---- dock rail: assistant buttons live in a reserved bar, never over content ---- */
+#main{padding-bottom:24px!important}
+@media(min-width:900px){#main{padding-bottom:88px!important}}
+/* v5.349 Fariss: small draggable Zolai pill — position owned by drag logic
+   in apex-muse.js (clamped above the bottom bar); never pin it here. */
+body #amr-fab{min-height:44px!important;height:44px!important;border-radius:999px!important;z-index:9990!important}
+body #apex-ai-fab{bottom:calc(var(--bottom-h,68px) + 8px + env(safe-area-inset-bottom))!important;inset-inline-end:calc(12px + 132px)!important;
+ width:48px!important;height:48px!important;min-width:48px!important;min-height:48px!important;border-radius:16px!important;z-index:9990!important}
+body:has(.modal-back,.axv,#amr-panel.open) #amr-fab,body:has(.modal-back,.axv) #apex-ai-fab{visibility:hidden!important}
+/* v5.349: Zolai pill never conflicts with any full interface or bottom bar */
+body:has(.apex-assistant-page,#agc-panel.open,.pdf-viewer,.ppt-viewer) #amr-fab,
+body.apex-mindstudio-open #amr-fab{display:none!important}
+#bottomnav{margin-bottom:0!important;position:relative;z-index:9991!important;pointer-events:auto!important;background:var(--surface,#fff)!important}
+#bottomnav button{pointer-events:auto!important;min-height:56px}
+@media(min-width:900px){#bottomnav{margin-bottom:0}
+ body #apex-ai-fab{bottom:16px!important}}
+/* ---- unified screen shell ---- */
+body[data-v33-route="ai"] #view,body[data-v33-route="library"] #view,body[data-v33-route="exams"] #view{
+ max-width:1180px;margin-inline:auto;width:100%}
+.page-head{margin:4px 0 16px!important}
+.page-head h1,.page-head h2{color:var(--v33-ink)!important;letter-spacing:0}
+.page-head p,.muted,.small.muted{color:var(--v33-ink2)!important}
+.card,.list-item,.task{background:var(--v33-card)!important;border:1px solid var(--v33-line)!important;
+ border-radius:18px!important;box-shadow:0 4px 18px rgba(16,24,40,.07)!important;color:var(--v33-ink)}
+.btn{min-height:48px;border-radius:14px!important;font-weight:800}
+.btn:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{
+ outline:3px solid var(--v33-brand2)!important;outline-offset:2px}
+input,select,textarea{border:1.5px solid var(--v33-line)!important;border-radius:12px!important;
+ background:var(--v33-card)!important;color:var(--v33-ink)!important;min-height:48px}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 14px}
+.toolbar>*{min-width:0}
+/* tabs: one clean segmented row, scrollable, never crowded */
+.tabs,[role="tablist"]{display:flex;gap:8px;overflow-x:auto;padding:4px;scrollbar-width:none;
+ background:color-mix(in srgb,var(--v33-brand) 8%,var(--v33-card));border:1px solid var(--v33-line);border-radius:16px}
+.tabs button,[role="tab"]{flex:1 0 auto;min-height:46px;border-radius:12px!important;font-weight:800;color:var(--v33-ink2);white-space:nowrap}
+.tabs button.active,.tabs button[aria-selected="true"],[role="tab"][aria-selected="true"]{
+ background:var(--v33-brand)!important;color:#fff!important}
+/* ---- AI screen ---- */
+.axh-home{display:grid;gap:16px}
+.axh-hero{border-radius:24px!important;padding:22px!important;color:#fff!important;
+ background:linear-gradient(135deg,#2A1B5E,#5838B5 55%,#0B7285)!important;box-shadow:0 14px 34px rgba(42,27,94,.30)}
+.axh-hero h2,.axh-hero p{color:#fff!important}
+.axh-grid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))!important;gap:12px!important}
+.axh-tile{min-height:104px;border-radius:18px!important;background:var(--v33-card)!important;
+ border:1px solid var(--v33-line)!important;color:var(--v33-ink)!important;text-align:start;padding:16px!important;
+ box-shadow:0 4px 16px rgba(16,24,40,.07)}
+.axh-tile small{color:var(--v33-ink2)!important}
+.axh-sec h3{color:var(--v33-ink)!important;margin:6px 0 0}
+.axh-list{display:grid;gap:10px}
+.axh-row{background:var(--v33-card);border:1px solid var(--v33-line);border-radius:16px;padding:12px 14px;color:var(--v33-ink)}
+.axc-head{position:sticky;top:0;z-index:5;background:var(--v33-card)!important;border-bottom:1px solid var(--v33-line)}
+.axc-comp{position:sticky;bottom:0;background:var(--v33-card)!important;border-top:1px solid var(--v33-line);
+ padding:10px!important;gap:8px!important}
+.axc-b{line-height:1.75}
+/* ---- Library: folders/files organized grid ---- */
+body[data-v33-route="library"] .grid{display:grid!important;gap:14px!important;
+ grid-template-columns:repeat(auto-fill,minmax(160px,1fr))!important}
+.folder-card{min-height:84px;border-radius:18px!important}
+.doc-card{display:flex;flex-direction:column;overflow:hidden;border-radius:18px!important}
+.doc-card .body{display:grid;gap:6px}
+.doc-card .body b{overflow-wrap:anywhere}
+@media(max-width:480px){body[data-v33-route="library"] .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))!important}
+ .axh-grid{grid-template-columns:repeat(2,1fr)!important}}
+/* ---- Exams: calm, one primary action per card ---- */
+body[data-v33-route="exams"] .card{padding:18px!important;margin-bottom:14px}
+body[data-v33-route="exams"] .btn-card{width:100%;min-height:52px}
+.q-opt{min-height:56px;border-radius:14px!important;border:1.5px solid var(--v33-line)!important;
+ background:var(--v33-card)!important;color:var(--v33-ink)!important;text-align:start}
+.chip{font-weight:800}
+@media(min-width:700px){body[data-v33-route="exams"] #view .card{max-width:860px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* ---- v5.335 Fariss: bottom buttons restored + clean redesign ---- */
+.card h1,.card h2,.card h3,.card h4{color:var(--v33-ink)!important}
+.card .muted,.card small{color:var(--v33-ink2)!important}
+#view{display:grid;gap:16px;align-content:start}
+#view>.card,#view>section{margin:0!important}
+@media(max-width:700px){#main{padding-inline:14px!important;padding-top:16px!important}
+ .card{padding:16px!important;border-radius:16px!important}}
+
+/* ---- v5.336 Fariss: exam answer glow restored (original Apexx behaviour) ---- */
+.q-opt{transition:border-color .18s,background .18s,box-shadow .18s,transform .12s}
+.q-opt:active{transform:scale(.995)}
+.q-opt.sel{border:2.5px solid var(--v33-accent,#6d28d9)!important;background:color-mix(in srgb,var(--v33-accent,#6d28d9) 32%,var(--v33-card,#fff))!important;color:var(--v33-ink)!important;font-weight:800;box-shadow:0 0 0 3px color-mix(in srgb,var(--v33-accent,#6d28d9) 65%,transparent),0 0 26px 5px color-mix(in srgb,var(--v33-accent,#6d28d9) 60%,transparent)!important}
+.q-opt.right{border-color:#16a34a!important;background:color-mix(in srgb,#16a34a 16%,var(--v33-card,#fff))!important;box-shadow:0 0 0 2px rgba(22,163,74,.55),0 0 22px 4px rgba(22,163,74,.5)!important;animation:apex-answer-glow 1.2s ease-in-out 2}
+.q-opt.wrong{border-color:#dc2626!important;background:color-mix(in srgb,#dc2626 14%,var(--v33-card,#fff))!important;box-shadow:0 0 0 2px rgba(220,38,38,.5),0 0 20px 3px rgba(220,38,38,.45)!important}
+@keyframes apex-answer-glow{0%,100%{box-shadow:0 0 0 2px rgba(22,163,74,.55),0 0 14px 2px rgba(22,163,74,.4)}50%{box-shadow:0 0 0 3px rgba(22,163,74,.75),0 0 30px 8px rgba(22,163,74,.65)}}
+.qnum button.ans{box-shadow:0 0 10px 1px color-mix(in srgb,var(--v33-accent,#6d28d9) 50%,transparent)}
+.qnum button.flagged{box-shadow:0 0 10px 1px rgba(245,158,11,.65)}
+@media(prefers-reduced-motion:reduce){.q-opt.right{animation:none}}
+
+/* ---- v5.346 Fariss: exams screen redesign (same release) ----
+   Original approved exam screen stays functionally identical: no feature
+   removed, answer glow (v5.336) + question numbers kept clear, deleted
+   «النماذج» / «حالات متدرجة» / «اختبار أوفلاين بلا AI» do NOT return,
+   no crowded extra buttons, unified APEX identity (purple/teal like the
+   generation center), phone/tablet/laptop, nothing leaves APEX. */
+body[data-v33-route="exams"] #view{max-width:920px;margin-inline:auto;width:100%}
+body[data-v33-route="exams"] .ds-exam-bar{position:sticky;top:env(safe-area-inset-top);z-index:6;
+ border:0!important;border-radius:20px!important;padding:16px 18px!important;color:#fff!important;
+ background:linear-gradient(135deg,#4C2FB3,#6948CC 45%,#0EA5A4)!important;
+ box-shadow:0 10px 26px rgba(76,47,179,.32)!important}
+body[data-v33-route="exams"] .ds-exam-bar h2{color:#fff!important;font-size:1.3rem;margin:0;overflow-wrap:anywhere}
+body[data-v33-route="exams"] .ds-exam-bar .small,body[data-v33-route="exams"] .ds-exam-bar .muted{color:rgba(255,255,255,.92)!important}
+body[data-v33-route="exams"] .ds-exam-bar .timer{font-weight:900;font-size:1.15rem;color:#fff;
+ background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.45);border-radius:999px;padding:6px 14px}
+body[data-v33-route="exams"] .ds-exam-bar .progress{height:10px;border-radius:99px;background:rgba(255,255,255,.28)!important}
+body[data-v33-route="exams"] .ds-exam-bar .progress>i{background:#fff!important;border-radius:99px;transition:width .25s}
+body[data-v33-route="exams"] .card{border-radius:20px!important;padding:20px!important}
+body[data-v33-route="exams"] .card .chip{border-radius:999px;padding:5px 12px;
+ background:color-mix(in srgb,var(--v33-brand) 12%,var(--v33-card));color:var(--v33-brand)!important}
+body[data-v33-route="exams"] .card p.selectable{font-size:1.3rem!important;line-height:1.9;font-weight:700}
+body[data-v33-route="exams"] .q-opt{display:flex;align-items:center;gap:10px;width:100%;margin-top:10px;
+ padding:16px 18px!important;font-size:1.08rem;line-height:1.7;cursor:pointer}
+body[data-v33-route="exams"] .q-opt:not(.sel):not(.right):not(.wrong):hover{
+ border-color:var(--v33-brand)!important;background:color-mix(in srgb,var(--v33-brand) 7%,var(--v33-card))!important}
+/* question numbers: clear states, big touch targets, never hidden */
+body[data-v33-route="exams"] .qnum{display:flex;flex-wrap:wrap;gap:8px}
+body[data-v33-route="exams"] .qnum button{width:50px;height:50px;border-radius:14px;font-size:1rem;font-weight:900;
+ border:1.5px solid var(--v33-line);background:var(--v33-card);color:var(--v33-ink)}
+body[data-v33-route="exams"] .qnum button.cur{background:linear-gradient(135deg,#6948CC,#0EA5A4)!important;color:#fff!important;border-color:transparent;
+ box-shadow:0 4px 14px rgba(105,72,204,.4)}
+body[data-v33-route="exams"] .qnum button.ans{outline:2.5px solid #16a34a;outline-offset:1px}
+body[data-v33-route="exams"] .qnum button.flagged{outline:2.5px solid #f59e0b;outline-offset:1px}
+/* nav: one calm sticky bar, submit is the single primary action */
+body[data-v33-route="exams"] .ds-exam-nav{position:sticky;bottom:calc(var(--bottom-h,0px) + 8px);z-index:6;
+ display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px;padding:12px;
+ background:var(--v33-card);border:1px solid var(--v33-line);border-radius:18px;
+ box-shadow:0 8px 24px rgba(16,24,40,.12)}
+body[data-v33-route="exams"] .ds-exam-nav .btn{min-height:54px;padding-inline:20px}
+body[data-v33-route="exams"] .ds-exam-nav .btn.ok{background:linear-gradient(135deg,#6948CC,#0EA5A4)!important;color:#fff!important;border:0!important;
+ box-shadow:0 6px 18px rgba(105,72,204,.35)}
+body[data-v33-route="exams"] .ring{--ring-c:#6948CC}
+@media(max-width:560px){body[data-v33-route="exams"] .card{padding:16px!important}
+ body[data-v33-route="exams"] .ds-exam-nav .btn{flex:1 1 auto;padding-inline:10px}
+ body[data-v33-route="exams"] .qnum button{width:46px;height:46px}}
+@media(min-width:1100px){body[data-v33-route="exams"] #view{max-width:980px}}
+
+/* ---- v5.346 Fariss: internal AI assistant home, professional static
+   full-screen content (no floating interface): one slim identity hero,
+   organized tiles/recents, unified APEX purple/teal, no hidden buttons,
+   phone/tablet/laptop. No AI feature removed; provider choice stays. ---- */
+body[data-v33-route="ai"] #view{max-width:980px;margin-inline:auto;width:100%}
+.axh-home{display:grid;gap:16px;align-content:start}
+.axh-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-radius:22px!important;
+ padding:20px!important;color:#fff!important;border:0!important;
+ background:linear-gradient(135deg,#4C2FB3,#6948CC 45%,#0EA5A4)!important;
+ box-shadow:0 12px 30px rgba(76,47,179,.30)!important}
+.axh-hero .tx{flex:1;min-width:220px}
+.axh-hero h2{font-size:1.35rem;margin:0 0 6px}
+.axh-hero p{margin:0;line-height:1.8;opacity:.95}
+.axh-hero .acts{display:flex;gap:10px;flex-wrap:wrap}
+.axh-cta{min-height:54px;border:0;border-radius:16px;padding:12px 20px;font:inherit;font-weight:900;
+ background:#fff;color:#4C2FB3;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.axh-ghost{min-height:54px;border-radius:16px;padding:12px 18px;font:inherit;font-weight:800;cursor:pointer;
+ background:rgba(255,255,255,.16);color:#fff;border:1.5px solid rgba(255,255,255,.5);
+ display:inline-flex;gap:8px;align-items:center}
+.axh-note{border:1.5px solid var(--v33-line);border-radius:16px;padding:12px 14px;
+ background:var(--v33-card);color:var(--v33-ink);line-height:1.7}
+.axh-sec h3{font-size:1.05rem;font-weight:900;margin:4px 0 0}
+.axh-grid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))!important;gap:12px!important}
+.axh-tile{display:grid;gap:6px;align-content:start;min-height:118px;padding:16px!important;text-align:start;
+ border-radius:18px!important;border:1.5px solid var(--v33-line)!important;background:var(--v33-card)!important;
+ color:var(--v33-ink)!important;cursor:pointer;font:inherit}
+.axh-tile:hover{border-color:var(--v33-brand)!important}
+.axh-tile .ic{font-size:1.5rem;line-height:1}
+.axh-tile b{font-size:1.02rem}
+.axh-tile small{color:var(--v33-ink2)!important;line-height:1.6}
+.axh-list{display:grid;gap:10px}
+.axh-row{display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:16px;
+ border:1.5px solid var(--v33-line);background:var(--v33-card);color:var(--v33-ink)}
+.axh-row .tx{flex:1;min-width:0}
+.axh-row .tx b{display:block;overflow-wrap:anywhere}
+.axh-row .tx small{color:var(--v33-ink2)}
+.axh-row button{min-height:48px;border-radius:12px;padding:8px 16px;font:inherit;font-weight:800;cursor:pointer;
+ border:1.5px solid var(--v33-line);background:var(--v33-card);color:var(--v33-ink)}
+.axh-row button.dng{color:#DC2626;padding-inline:12px}
+.axh-empty{border:1.5px dashed var(--v33-line);border-radius:16px;padding:18px;text-align:center;color:var(--v33-ink2)}
+.axh-more{border:1.5px solid var(--v33-line);border-radius:18px;padding:6px 16px;background:var(--v33-card)}
+.axh-more>summary{min-height:52px;display:flex;align-items:center;cursor:pointer;font-weight:900;color:var(--v33-ink)}
+@media(max-width:560px){.axh-grid{grid-template-columns:repeat(2,1fr)!important}
+ .axh-hero{padding:16px!important}.axh-hero .acts{width:100%}.axh-cta{flex:1;justify-content:center}}
+@media(min-width:1100px){body[data-v33-route="ai"] #view{max-width:1040px}}
+
+/* v5.350 Fariss: «الشريط التحت بغطي الواجهات» — every full interface
+   ends ABOVE the bottom bar on phone/tablet-portrait, so the bar never
+   covers content/composers and no interface hides under it. */
+@media (max-width:900px),(orientation:portrait) and (max-width:1100px){
+  body .axc.apex-assistant-page{inset:0 0 calc(var(--bottom-h,68px) + env(safe-area-inset-bottom)) 0!important;
+    height:auto!important;max-height:none!important}
+  #agc-panel,#amr-panel{bottom:calc(var(--bottom-h,68px) + env(safe-area-inset-bottom))!important}
+  body .modal-back{padding-bottom:calc(var(--bottom-h,68px) + 12px + env(safe-area-inset-bottom))!important}
+  body .modal{max-height:calc(100dvh - var(--bottom-h,68px) - 24px - env(safe-area-inset-bottom))!important}
+  #main{padding-bottom:96px!important;scroll-padding-bottom:96px}
+}
+
+/* v5.350 Mind Studio auto full screen + cancel/back; floaters hidden by
+   CSS only (no MutationObserver freeze). */
+.apex-mindstudio-full{position:fixed;inset:0;z-index:10005;display:flex;flex-direction:column;background:#EEF1F7}
+.apex-mindstudio-full.embedded{position:relative;inset:auto;z-index:auto;height:calc(100dvh - var(--bottom-h,68px) - 40px)}
+.apex-mindstudio-bar{display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--surface,#fff);border-bottom:1px solid var(--border,#ddd)}
+.apex-mindstudio-bar b{flex:1}
+.apex-mindstudio-frame{flex:1;width:100%;min-height:0;border:0;display:block;background:#EEF1F7;contain:strict}
+body.apex-mindstudio-open #apex-ai-fab,
+body.apex-mindstudio-open #apex233-btn,
+body.apex-mindstudio-open .fp-root,body.apex-mindstudio-open #amr-fab{display:none!important}

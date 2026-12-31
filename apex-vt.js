@@ -14,15 +14,15 @@ const { toast } = __r('js/components/ui.js');
 const L = (a, e) => (getLang() === 'ar' ? a : e);
 const CATS = { skeleton: ['الهيكل العظمي', 'Skeleton'], muscles: ['العضلات', 'Muscles'], joints: ['المفاصل والأربطة', 'Joints & ligaments'], cardiovascular: ['القلب والأوعية', 'Heart & vessels'], nervous: ['الجهاز العصبي', 'Nervous system'], digestive: ['الجهاز الهضمي', 'Digestive'], respiratory: ['الجهاز التنفسي', 'Respiratory'], urinary: ['البولي والتناسلي', 'Urinary & genital'], lymphatic: ['الجهاز اللمفي', 'Lymphatic'], sensory: ['الأعضاء الحسية', 'Sensory organs'], endocrine: ['الغدد الصماء', 'Endocrine'], skin: ['الجلد والأنسجة الخارجية', 'Skin & external'], 'lower-exact': ['الطرف السفلي الدقيق', 'Lower limb exact'], other: ['أجزاء', 'Parts'] };
 const GENERIC = /^(grp|group|mesh|object|node|scene|auxscene|root|default)[\s_-]*\d*$/i;
-const CACHE = 'apex-anatomy-bp3d-v2'; const STATS_KEY = 'apex.anatomy.stats'; // BodyParts3D direct build; older Z-Anatomy caches are stale
-const ATTRIBUTION = 'BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International. Lower-limb exact pack: Z-Anatomy, CC BY-SA 4.0 (adapted).';
+const CACHE = 'apex-anatomy-za-v1'; const STATS_KEY = 'apex.anatomy.stats'; // BodyParts3D direct build; older Z-Anatomy caches are stale
+const ATTRIBUTION = 'Z-Anatomy — The libre 3D atlas of anatomy, CC BY-SA 4.0, derived from BodyParts3D © The Database Center for Life Science (CC BY-SA 2.1 Japan). Adapted by APEX 27: split per system, simplified (phone/tablet tiers), meshopt-compressed. Sensory pack: BodyParts3D CC BY 4.0.';
 // Quality tiers. Geometry is pre-decimated per system at build time (triangle budgets:
 // skeleton<=400k, muscles<=450k, joints<=200k, cardio<=280k, nervous<=250k, digestive<=180k,
 // respiratory<=160k, urinary<=160k, lymphatic<=140k, sensory<=100k; LOD1 ~38%), so a tier caps pixel ratio + label density
 // instead of re-decimating on the phone. The adaptive guard still lowers DPR under load.
 const QUALITY = { low: { dpr: 1, labels: 8 }, med: { dpr: 1.5, labels: 14 }, high: { dpr: 2, labels: 18 } };
 const QKEY = 'apex.anatomy.quality';
-let quality = 'med'; try { const q = localStorage.getItem(QKEY); if (QUALITY[q]) quality = q; else if (window.ApexAnatomyQuality) quality = window.ApexAnatomyQuality.resolveProfile('auto').tier; } catch (e) { /* private mode */ }
+let quality = 'med'; try { const q = localStorage.getItem(QKEY); if (QUALITY[q]) quality = q; else if (window.ApexAnatomyQuality) quality = window.ApexAnatomyQuality.resolveProfile('auto').qualityKey; if (!QUALITY[quality]) quality = 'med'; } catch (e) { /* private mode */ }
 let labelCap = QUALITY[quality].labels;
 let activeDispose = null; // dispose() of the currently mounted viewer instance (GPU + observers)
 let pendingSelect = null; // part name to select after a cross-system search jump
@@ -46,12 +46,17 @@ const SYSTEMS = [
   { k: 'digestive', n: ['الهضمي', 'Digestive'], pk: [{ id: 'digestive', n: ['الجهاز الهضمي', 'Digestive system'], f: ['digestive.glb'] }] },
   { k: 'respiratory', n: ['التنفسي', 'Respiratory'], pk: [{ id: 'respiratory', n: ['الجهاز التنفسي', 'Respiratory system'], f: ['respiratory.glb'] }] },
   { k: 'urinary', n: ['البولي', 'Urinary'], pk: [{ id: 'urinary', n: ['البولي والتناسلي', 'Urinary & genital'], f: ['urinary.glb'] }] },
-  { k: 'lymphatic', n: ['اللمفي ⚠ 3 فقط', 'Lymphatic ⚠ 3 only'], pk: [{ id: 'lymphatic', n: ['الجهاز اللمفي', 'Lymphatic system'], f: ['lymphatic.glb'] }] },
+  { k: 'lymphatic', n: ['اللمفي ⚠ 3 فقط', 'Lymphatic'], pk: [{ id: 'lymphatic', n: ['الجهاز اللمفي', 'Lymphatic system'], f: ['lymphatic.glb'] }] },
   { k: 'sensory', n: ['الحسي', 'Sensory'], pk: [{ id: 'sensory', n: ['العين والأذن', 'Eye & ear'], f: ['sensory.glb'] }] },
   { k: 'endocrine', n: ['الصماء', 'Endocrine'], pk: [{ id: 'endocrine', n: ['الغدد الصماء', 'Endocrine glands'], f: ['endocrine.glb'] }] },
-  { k: 'skin', n: ['الجلد ⚠ 3 فقط', 'Skin ⚠ 3 only'], pk: [{ id: 'skin', n: ['الجلد والأنسجة الخارجية', 'Skin & external'], f: ['skin.glb'] }] },
+  { k: 'skin', n: ['الجلد', 'Skin'], pk: [{ id: 'skin', n: ['الجلد والأنسجة الخارجية', 'Skin & external'], f: ['skin.glb'] }] },
   { k: 'lower-exact', n: ['الطرف السفلي الدقيق', 'Lower exact'], pk: [{ id: 'lower-exact', n: ['أعصاب وأربطة وهلالات ولفافة وعقد', 'Nerves, ligaments, menisci, fascia, nodes'], f: ['lower-exact.glb'] }] },
 ];
+/* One systems table: names come from ApexIdentitySearch.SYSTEMS;
+   vt only adds packs. Lymphatic keeps its honest count warning. */
+if (window.ApexIdentitySearch && window.ApexIdentitySearch.systemName)
+  SYSTEMS.forEach((sy) => { const t = window.ApexIdentitySearch.systemName(sy.k);
+    if (t) sy.n = [t.ar + (sy.k === 'lymphatic' ? ' ⚠ 3 فقط' : ''), t.en]; });
 let lastSys = 'skeleton'; const lastPk = {};
 const lod1Of = (fn) => fn.replace(/\.glb$/i, '-lod1.glb');
 let savedCam = null; let savedSelName = null; // preserved across LOD upgrade restarts
@@ -75,7 +80,7 @@ const JOINT_PRESETS = [
 const REGIONS = [
   { id: "upper", n: ["الطرف العلوي", "Upper limb"], packs: ["muscles-arm", "skeleton-upper"], chain: /(right|left) (free )?upper limb|muscle of upper limb|(right|left) (hand|forearm|arm)\b/i, name: /axillary (artery|vein)|brachial (artery|vein)|antebrachial|radial (artery|vein|recurrent|collateral)|ulnar (artery|vein|recurrent|collateral)|cephalic vein|basilic vein|carpal|palmar|pollicis|humerus|scapula|clavicle|\bradius\b|\bulna\b|metacarpal|scaphoid|lunate|triquetral|pisiform|trapezium|trapezoid|capitate|hamate|deltoid|biceps brachii|triceps brachii|brachialis|coracobrachialis|anconeus|pronator|supinator|brachioradialis|flexor carpi|extensor carpi|interosseous membrane of forearm|flexor retinaculum of wrist|subclavian (artery|vein)|finger|thumb|thoraco-acromial|circumflex humeral|circumflex scapular|dorsal scapular|interosseous artery|flexor digitorum (superficialis|profundus)|extensor digitorum$|extensor digiti|flexor digiti minimi of hand|abductor digiti minimi of hand|opponens|adductor pollicis|lumbricals of hand|interossei of hand|palmaris|extensor indicis|median cubital|radialis indicis|dorsal venous network of hand|dorsal metacarpal/i, excl: /brachiocephalic|digitorum (longus|brevis)|extensor digitorum longus|eye|choroid|cornea|iris|lens|sclera|vitreous|\btoe\b|foot|levator scapulae|rhomboid/i, absent: "الأعصاب غائبة في حزم BodyParts3D الحالية: لا ضفيرة عضدية ولا عصب أوسط/زندي/كعبري. كبسولات وأربطة مفاصل الكتف والمرفق والرسغ غائبة؛ الموجود فعليًا الغشاء بين العظمي للساعد وقيد العضلات القابضة للرسغ. لا عقد لمفية ولا جلد منطقة." },
   { id: "lower", n: ["الطرف السفلي", "Lower limb"], packs: ["lower-exact", "muscles-leg", "skeleton-lower"], chain: /(right|left) (free )?lower limb|muscle of lower limb|(right|left) (foot|thigh|leg)\b/i, name: /femoral|popliteal|tibial|fibular|peroneal|saphenous|gluteal|sciatic|obturator nerve|hip bone|femur|patella|\btibia\b|\bfibula\b|calcaneus|talus|cuboid|cuneiform bone|navicular bone of foot|metatarsal|\btoe\b|plantar|calcaneal|meniscus|cruciate|knee joint|hip joint|iliotibial|piriformis|quadratus femoris|fascia lata|digitorum (longus|brevis)|extensor digitorum longus|hallucis|soleus|gastrocnemius|quadriceps|hamstring|sartorius|gracilis|adductor (longus|brevis|magnus)|pectineus|iliopsoas|psoas|iliacus|tensor fasciae|peroneus|fibularis|tibialis|popliteus|plantaris|flexor hallucis|extensor hallucis|genicular|dorsalis pedis|tarsal artery|digital artery of foot|venous arch of foot|interosseous membrane of leg|arcuate artery|perforating branch of fibular/i, excl: /eye|choroid|cornea|iris|lens|sclera|vitreous|finger|thumb|symphysis|process of organ|zone of bone|triquetral|cuneiform cartilage|pudendal/i, absent: "أعصاب BodyParts3D للطرف السفلي غائبة؛ الأعصاب والأربطة والهلالات واللفافة والعقد المعروضة من حزمة الطرف السفلي الدقيق (Z-Anatomy) وموسومة بمصدرها. كبسولتا الورك والركبة والرباطان الصليبيان من نفس الحزمة." },
-  { id: "head", n: ["الرأس والرقبة", "Head & neck"], packs: ["muscles-head", "skeleton-skull"], chain: /\bhead\b|\bface\b|(right|left) orbit|eyeball|\bneck\b/i, name: /brain|cerebr|cerebell|skull|cranium|mandible|maxilla|zygomatic|nasal|ethmoid|sphenoid|frontal bone|parietal|occipital|temporal bone|hyoid|eyeball|retina|cornea|\biris\b|\blens\b|choroid|sclera|vitreous|lacrimal|eyelid|orbit|optic|oculomotor|trochlear nerve|ophthalmic|carotid|jugular|thyroid|larynx|pharynx|tongue|gingiva|salivary|parotid|masseter|temporalis|sternocleidomastoid|scalene|pituitary|pineal|hypothalamus|thalamus|hippocampus|amygdala|caudate nucleus|putamen|globus pallidus|\binsula\b|gyrus|lobule|midbrain|\bpons\b|medulla|brainstem|diencephalon|telencephalon|forebrain|hindbrain|metencephalon|corpus callosum|fornix|commissure|internal capsule|white matter|gray matter|archicortex|epithalamus|habenula|colliculus|aqueduct|decussation|ciliary|nasociliary|infratrochlear|supra-orbital|supratrochlear|frontal nerve|ethmoidal nerve|auriculotemporal|hair of head|vocal ligament|thyrohyoid|cricothyroid|stylohyoid|pterygomandibular|check ligament|levator palpebrae|suspensory ligament of lens|trochlea of superior oblique|\batlas\b|\baxis\b|cervical vertebra|basilar artery|vertebral artery|facial|auricular|occipital artery|temporal artery|maxillary artery|lingual artery|\bmental artery\b|infraorbital|supraorbital|angular artery|dorsal nasal|palpebral|conjunctiv|corona ciliaris|tarsal plate|anterior chamber|digastric|pericallosal|callosomarginal|frontobasal|precuneal|paracentral|pontine artery|geniculate body|hypothalamic branch|communicating artery|sulcus|deep cervical artery|anterior spinal artery|lateral ventricle|third ventricle|fourth ventricle|interventricular foramen|superior oblique|inferior oblique|medial rectus|lateral rectus|superior rectus|inferior rectus|levator palpebrae|orbicularis|zygomaticus|buccinator|mentalis|procerus|corrugator|nasalis|depressor|risorius|platysma|mylohyoid|geniohyoid|styloglossus|hyoglossus|genioglossus|longus colli|longus capitis|rectus capitis/i, excl: /carpi|digitorum|pollicis|brachioradialis|pronator|supinator|wrist|retinaculum|caudate lobe|thymus/i, absent: "أعصاب قحفية جزئية فقط (بصرية/عينية/جبهية)؛ لا عصب وجهي/ثلاثي التوائم كامل ولا ضفيرة عنقية في الحزم. الغدة الدرقية نفسها غائبة (عضلات حولها فقط)." },
+  { id: "head", n: ["الرأس والرقبة", "Head & neck"], packs: ["muscles-head", "skeleton-skull"], chain: /\bhead\b|\bface\b|(right|left) orbit|eyeball|\bneck\b/i, name: /brain|cerebr|cerebell|skull|cranium|mandible|maxilla|zygomatic|nasal|ethmoid|sphenoid|frontal bone|parietal|occipital|temporal bone|hyoid|eyeball|retina|cornea|\biris\b|\blens\b|choroid|sclera|vitreous|lacrimal|eyelid|orbit|optic|oculomotor|trochlear nerve|ophthalmic|carotid|jugular|thyroid|larynx|pharynx|tongue|gingiva|salivary|parotid|masseter|temporalis|sternocleidomastoid|scalene|pituitary|pineal|hypothalamus|thalamus|hippocampus|amygdala|caudate nucleus|putamen|globus pallidus|\binsula\b|gyrus|lobule|midbrain|\bpons\b|medulla|brainstem|diencephalon|telencephalon|forebrain|hindbrain|metencephalon|corpus callosum|fornix|commissure|internal capsule|white matter|gray matter|archicortex|epithalamus|habenula|colliculus|aqueduct|decussation|ciliary|nasociliary|infratrochlear|supra-orbital|supratrochlear|frontal nerve|ethmoidal nerve|auriculotemporal|hair of head|vocal ligament|thyrohyoid|cricothyroid|stylohyoid|pterygomandibular|check ligament|levator palpebrae|suspensory ligament of lens|trochlea of superior oblique|\batlas\b|\baxis\b|cervical vertebra|basilar artery|vertebral artery|\bfacial\b|auricular|occipital artery|temporal artery|maxillary artery|lingual artery|\bmental artery\b|infraorbital|supraorbital|angular artery|dorsal nasal|palpebral|conjunctiv|corona ciliaris|tarsal plate|anterior chamber|digastric|pericallosal|callosomarginal|frontobasal|precuneal|paracentral|pontine artery|geniculate body|hypothalamic branch|communicating artery|sulcus|deep cervical artery|anterior spinal artery|lateral ventricle|third ventricle|fourth ventricle|interventricular foramen|superior oblique|inferior oblique|medial rectus|lateral rectus|superior rectus|inferior rectus|levator palpebrae|orbicularis|zygomaticus|buccinator|mentalis|procerus|corrugator|nasalis|depressor|risorius|platysma|mylohyoid|geniohyoid|styloglossus|hyoglossus|genioglossus|longus colli|longus capitis|rectus capitis/i, excl: /prepatellar|bursa|carpi|digitorum|pollicis|brachioradialis|pronator|supinator|wrist|retinaculum|caudate lobe|thymus/i, absent: "أعصاب قحفية جزئية فقط (بصرية/عينية/جبهية)؛ لا عصب وجهي/ثلاثي التوائم كامل ولا ضفيرة عنقية في الحزم. الغدة الدرقية نفسها غائبة (عضلات حولها فقط)." },
   { id: "thorax", n: ["الصدر", "Thorax"], packs: ["cardio-heart", "respiratory", "skeleton-thorax"], chain: /\bthorax\b|chest wall/i, name: /\brib\b|costal|sternum|xiphoid|thoracic vertebra|intervertebral disk of .*thoracic|lung|bronch|trachea|pleura|heart|atrium|ventricle|aorta|pulmonary|vena cava|pericard|diaphragm|intercostal|thymus|oesophag|esophag|coronary|papillary|mitral|tricuspid|semilunar|chordae|azygos|hemiazygos|internal thoracic|musculophrenic|pericardiacophrenic|thoraco-acromial|lateral thoracic|pectoral|serratus anterior|subclavius|brachiocephalic (artery|vein)|subclavian (artery|vein)|costocervical|supreme intercostal|anterior intercostal|posterior intercostal|cardiac vein|interventricular vein|conus artery|septal branch of .*interventricular|hair of trunk/i, excl: /abdominal aorta|ventricle of brain|lateral ventricle|third ventricle|fourth ventricle|cerebral|carotid/i, absent: "فصوص الرئة مشتقة derived من هندسة الشعب والأوعية (لا أسطح رئة في BodyParts3D 4.0). لا غشاء تامور مستقل ولا عقد لمفية صدرية." },
   { id: "abdomen", n: ["البطن والحوض", "Abdomen & pelvis"], packs: ["digestive", "urinary"], chain: /\babdomen\b|\bpelvis\b|abdominal segment/i, name: /liver|gallbladder|pancrea|spleen|stomach|intestin|\bcolon\b|rectum|anus|appendix|kidney|ureter|bladder|urethra|prostate|testis|epididymis|seminal|deferent|penis|adrenal|abdominal|peritoneum|mesenter|duodenum|jejunum|ileum|caecum|cecum|pylor|hepatic|portal vein|coeliac|celiac|mesenteric|iliac (artery|vein)|pelvic|levator ani|coccygeus|pubococcygeus|iliococcygeus|puborectalis|perineal|obturator internus|piriformis|diaphragm|rectus abdominis|external oblique|internal oblique|transversus abdominis|quadratus lumborum|psoas|iliacus|cremaster|dartos|scrot|vagina|uterus|ovary|fallopian|biliary|bile|cystic|splenic|gastric|gastro|oment|epiploic|phrenic artery|lumbar artery|lumbar vein|gonadal|testicular|ovarian|renal|suprarenal|inferior vena cava|abdominal aorta|common iliac|external iliac|internal iliac|gluteal (artery|vein)|pudendal|obturator (artery|vein)|umbilical|hypogastric|colic|ileocolic|appendicular artery|cecal artery|hepatovenous|articular disk of symphysis|sacral vein|sacral artery|phrenic vein|hair of trunk/i, excl: /gingiva|tongue|pharynx|larynx|digastric|masseter|temporalis|salivary|parotid|oesophag|esophag|pectoralis|lumbar vertebra|external oblique.*head/i, absent: "النموذج ذكر: لا رحم ولا مبيض ولا قناة فالوب. لا صفاق تفصيلي ولا عقد لمفية بطنية؛ الغدة الكظرية والبنكرياس من حزمة الغدد." },
   { id: "back", n: ["الظهر والعمود الفقري", "Back & spine"], packs: ["skeleton-spine"], chain: null, name: /\bvertebra|sacrum|coccyx|intervertebral|spinal cord|spinalis|semispinalis|rotator|intertransvers|interspinal|multifidus|erector|iliocostalis|longissimus|latissimus|trapezius|rhomboid|levator scapulae|sacroiliac|\batlas\b|\baxis\b|thoracolumbar|quadratus lumborum|serratus posterior|splenius|occipitalis|frontalis/i, excl: /carotid|jugular|vertebral arter|basilar|cerebell|cerebr/i, absent: "لا أعصاب شوكية ولا عقد جذرية في الحزم؛ الحبل الشوكي قناة مركزية فقط. أربطة العمود الفقري التفصيلية غائبة." },
@@ -104,13 +109,13 @@ const regionCat = (x) => { const t = x.type || ''; const en = String(x.en || '')
   if (t === 'عقدة لمفية' || x.system === 'lymphatic') return 'lymphatic';
   if (t === 'منطقة جلد' || t === 'جلد/نسيج خارجي' || x.system === 'skin') return 'skin';
   return x.system; };
-const REGION_CATS = { bones: 'Bones', muscles: 'Muscles', joints: 'Joints & ligaments', nerves: 'Nerves', vessels: 'Vessels & heart', lymphatic: 'Lymphatic', skin: 'Skin', respiratory: 'Respiratory', digestive: 'Digestive', urinary: 'Urinary & genital', endocrine: 'Endocrine', sensory: 'Sensory organs' };
+const REGION_CATS = { bones: 'عظام', muscles: 'عضلات', joints: 'مفاصل وأربطة', nerves: 'أعصاب', vessels: 'أوعية وقلب', lymphatic: 'لمفي', skin: 'جلد', respiratory: 'تنفسي', digestive: 'هضمي', urinary: 'بولي وتناسلي', endocrine: 'غدد صماء', sensory: 'أعضاء حسية' };
 if (typeof window !== 'undefined') window.__anatomyRegions = { REGIONS, regionOfMeta, regionMembers, regionCat, REGION_CATS,
   counts: () => Object.fromEntries(REGIONS.map((r) => [r.id, regionMembers(r.id).length])) };
 
 // ---------------- names index (Arabic + English) ----------------
 let NAMES = null; let namesPromise = null;
-const normAr = (s) => String(s || '').toLowerCase().replace(/[ً-ٰٟ]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/\s+/g, ' ').trim();
+const normAr = (s) => String(s || '').toLowerCase().replace(/[ً-ٰٟ]/g, '').replace(/ـ/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/\s+/g, ' ').trim();
 // v5.231 fuzzy anatomy search (ar/en/latin): exact > prefix > subsequence > edit-distance, so kidny finds kidney
 const _editDist = (a, b, cap) => { if (Math.abs(a.length - b.length) > cap) return cap + 1; let prev = Array.from({length:b.length+1},(_,i)=>i); for (let i=1;i<=a.length;i++){ let cur=[i], mn=i; for (let j=1;j<=b.length;j++){ cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1)); mn=Math.min(mn,cur[j]); } if (mn>cap) return cap+1; prev=cur; } return prev[b.length]; };
 const _subseq = (q, k) => { let i=0; for (const ch of k) if (ch===q[i]) i++; return i>=q.length; };
@@ -145,18 +150,40 @@ if (typeof window !== 'undefined') window.__apexMotionMath = __motionMath;
 async function loadNames() {
   if (NAMES) return NAMES; if (namesPromise) return namesPromise;
   namesPromise = (async () => {
-    try { const r = await fetch('./anatomy/names.json'); if (r.ok) { const t = await r.text(); NAMES = JSON.parse(t); try { const c = await caches.open(CACHE); await c.put('names.json', new Response(t)); } catch (e) { /* ignore */ } return NAMES; } } catch (e) { /* offline: fall back to cache */ }
+    try { const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 15000); const r = await fetch('./anatomy/names.json?v='+((document.querySelector('meta[name=apex-build]')||{}).content||'10'), { signal: ctl.signal }); clearTimeout(tm); if (r.ok) { const t = await r.text(); NAMES = JSON.parse(t); try { const c = await caches.open(CACHE); await c.put('names.json', new Response(t)); } catch (e) { /* ignore */ } return NAMES; } } catch (e) { /* offline: fall back to cache */ }
     try { const c = await caches.open(CACHE); const hit = await c.match('names.json'); if (hit) { NAMES = await hit.json(); return NAMES; } } catch (e) { /* ignore */ }
-    NAMES = {}; return NAMES;
+    NAMES = null; namesPromise = null; return {}; /* failed load must retry next open, never poison the session */
   })();
   return namesPromise;
 }
 const nameOf = (p) => { const m = (NAMES && NAMES[p.name]) || {}; return { ar: m.ar || p.name, en: m.en || p.name, side: m.side || '', group: m.group || '', landmark: !!m.landmark, fma: m.fma || '', concept: m.concept || '', concept_ar: m.concept_ar || '', parent: m.parent || null, parentParts: m.parentParts || [], classes: m.classes || [], chain: m.chain || [], type: m.type || '', aliases_en: m.aliases_en || [], system: m.system || '', pack: m.pack || '', review: m.review || '' }; };
+/* P0 cycle 6: identity search index (491 identities joined to the
+   3,398 atlas structures). Built once from names.json +
+   muscle-movements.json; a failed load retries, never poisons. */
+let IDENTITY_INDEX = null; let identityPromise = null;
+async function loadIdentityIndex() {
+  if (IDENTITY_INDEX) return IDENTITY_INDEX;
+  if (identityPromise) return identityPromise;
+  identityPromise = (async () => {
+    const S = window.ApexIdentitySearch;
+    if (!S) { identityPromise = null; return null; }
+    await loadNames();
+    let data = null;
+    try {
+      const r = await fetch('anatomy/hbd/muscle-movements.json?v=' + ((document.querySelector('meta[name=apex-build]') || {}).content || '10'));
+      if (r.ok) data = await r.json();
+    } catch (e) { /* atlas-only index below; identity rows return on retry */ }
+    IDENTITY_INDEX = S.buildEntries(NAMES || {}, data || {});
+    if (!data) { const idx = IDENTITY_INDEX; IDENTITY_INDEX = null; identityPromise = null; return idx; }
+    return IDENTITY_INDEX;
+  })();
+  return identityPromise;
+}
 let GLOBAL_INDEX = null;
 function globalIndex() {
-  if (GLOBAL_INDEX) return GLOBAL_INDEX;
+  if (GLOBAL_INDEX && GLOBAL_INDEX.length) return GLOBAL_INDEX;
+  if (!NAMES) return []; /* never cache an empty index before names load */
   GLOBAL_INDEX = [];
-  if (!NAMES) return GLOBAL_INDEX;
   const seen = new Set();
   for (const key of Object.keys(NAMES)) {
     const m = NAMES[key]; if (!m || !m.system) continue;
@@ -562,35 +589,31 @@ function finalizeParts(list) {
 }
 
 // ---------------- WebGL renderer ----------------
-const VS = 'precision mediump float;attribute vec3 p;attribute vec3 n;attribute vec3 col;attribute float pid;attribute float st;attribute vec3 off;attribute vec4 mot;attribute float bone;uniform mat4 vp;uniform float explode;uniform float motOn;uniform float motAngle;uniform float motTwist;uniform float motBulge;uniform float motAct;uniform vec3 motPivot;uniform vec3 motAxis;uniform float heartOn;uniform float heartPhase;uniform vec3 heartCenter;uniform float heartBase;uniform float skelOn;uniform float skelPhase;uniform vec3 skelCenter;varying vec3 vn;varying vec3 vc;varying float vst;varying vec3 vid;varying float wy;varying vec3 wp3;varying float vrole;varying float vbone;vec3 rot(vec3 v,vec3 ax,float a){float c=cos(a);float s=sin(a);return v*c+cross(ax,v)*s+ax*dot(ax,v)*(1.0-c);}float hpulse(float x,float c,float w){float d=abs(x-c);d=min(d,1.0-d);return exp(-d*d/(w*w));}void main(){vc=col;vst=st;vrole=mot.y;vbone=bone;float id=pid;vid=vec3(mod(id,256.0),mod(floor(id/256.0),256.0),floor(id/65536.0))/255.0;vec3 wp=p;vec3 nn=n;if(motOn>0.5){float w=mot.x;vec3 rp=rot(p-motPivot,motAxis,motAngle)+motPivot;rp=rot(rp-motPivot,vec3(0.0,1.0,0.0),motTwist)+motPivot;wp=mix(p,rp,w);nn=normalize(mix(n,rot(n,motAxis,motAngle),w));vec3 rad=normalize(vec3(n.x,0.0,n.z)+vec3(0.0001,0.0,0.0));float b=mot.y>0.5?motBulge:(mot.y<-0.5?-motBulge*0.45:(mot.y>0.2?motBulge*0.55:0.0));wp+=rad*b*mot.z*motAct;}if(heartOn>0.5&&mot.x>0.01){float atr=hpulse(heartPhase,0.10,0.055);float vent=hpulse(heartPhase,0.30,0.115);float k=mot.y>0.75?vent:(mot.y>0.25?atr:0.0);float amp=mot.y>0.75?0.16:0.11;float sc=1.0-amp*k*mot.x;wp=heartCenter+(wp-heartCenter)*sc;if(mot.y<-0.5){float openAmt=mot.y<-1.5?hpulse(heartPhase,0.34,0.13):hpulse(heartPhase,0.80,0.20);vec3 hinge=heartCenter+vec3(0.0,(mot.w-0.5)*0.08,0.0);wp=rot(wp-hinge,vec3(1.0,0.0,0.0),openAmt*0.38*mot.z*mot.x)+hinge;}wp=rot(wp-heartCenter,vec3(0.0,1.0,0.0),(1.0-mot.w)*vent*0.10*mot.x)+heartCenter;wp.y+=(heartBase-wp.y)*vent*0.055*mot.x*(mot.y>0.25?1.0:0.35);nn=normalize(nn);}if(skelOn>0.5&&mot.x>0.01){float br=sin(skelPhase*6.28318);float br2=sin(skelPhase*12.56636); if(mot.y>0.5&&mot.y<1.5){vec3 rad=vec3(wp.x-skelCenter.x,0.0,wp.z-skelCenter.z);wp+=rad*(0.022*(0.5+0.5*br));wp.y+=0.006*(0.5+0.5*br);} else if(mot.y>1.5&&mot.y<2.5){wp.x+=0.010*br2*mot.w;} else if(mot.y>2.5&&mot.y<3.5){wp.y+=0.008*br;wp=rot(wp-skelCenter,vec3(0.0,1.0,0.0),0.03*br2)+skelCenter;} else if(mot.y>3.5&&mot.y<4.5){wp.y+=0.008*br-0.012*(0.5+0.5*sin(skelPhase*6.28318+1.2));} else if(mot.y>4.5&&mot.y<5.5){wp.y+=0.010*(0.5+0.5*br);} else {wp.x+=0.006*br2*(1.0-mot.w);wp.y+=0.004*br;}} vn=nn;wp+=off*explode;wy=wp.y;wp3=wp;gl_Position=vp*vec4(wp,1.0);}'; // v5.231 muscle motion skinning: distal rotation + belly bulge
-const FS = 'precision mediump float;varying vec3 vn;varying vec3 vc;varying float vst;varying float wy;varying vec3 wp3;varying float vrole;varying float vbone;uniform vec3 ld;uniform float ghostPass;uniform float clipY;uniform float clipOn;uniform float clipDir;uniform float clipAxis;uniform float motAct;void main(){if(vst<0.5)discard;float cc=clipAxis<0.5?wp3.x:(clipAxis<1.5?wp3.y:wp3.z);if(clipOn>0.5&&(cc-clipY)*clipDir>0.0)discard;bool ghost=(vst>1.5&&vst<2.5)||(vst>5.5&&vst<8.5);if(ghostPass>0.5&&!ghost)discard;if(ghostPass<0.5&&ghost)discard;vec3 tint=vec3(0.0);if(vst>8.5)tint=vec3(0.08,0.14,0.30);else if(vst>2.5&&vst<3.5)tint=vec3(0.05,0.04,0.0);else if(vst>3.5&&vst<4.5)tint=vec3(0.26,0.20,0.02);else if(vst>4.5&&vst<5.5)tint=vec3(0.30,0.22,0.0);if(vrole>0.5)tint+=vec3(0.20,0.02,0.0)*motAct;else if(vrole>0.2)tint+=vec3(0.22,0.11,0.0)*motAct;else if(vrole<-0.5)tint+=vec3(0.0,0.03,0.10)*motAct;float al=vst>8.5?1.0:vst>7.5?0.22:vst>6.5?0.42:vst>5.5?0.65:ghost?0.07:1.0;vec3 N=normalize(vn);vec3 L=normalize(ld);float dif=max(dot(N,L),0.0);float wrap=pow(clamp((dot(N,L)+0.55)/1.55,0.0,1.0),1.6);float hemi=0.5+0.5*N.y;vec3 H=normalize(L+vec3(0.0,0.25,1.0));float spec=pow(max(dot(N,H),0.0),42.0)*0.28;float fres=pow(1.0-abs(N.z),3.0)*0.16;vec3 col=vc*(0.24+0.30*hemi+0.62*wrap+0.22*dif+0.12*max(dot(N,normalize(vec3(-L.x,0.4,-L.z))),0.0))+tint+vec3(spec)+vec3(0.92,0.88,0.80)*fres;col=pow(clamp(col,0.0,1.0),vec3(0.98));if(vst>2.5&&vst<3.5)col=pow(clamp(col*1.10,0.0,1.0),vec3(0.88));if(vbone>0.5){float rim=pow(1.0-abs(N.z),2.0);col=mix(col,vec3(0.106,0.141,0.188),rim*0.55);}gl_FragColor=vec4(col,al);}'; // v5.231 studio lighting: hemisphere+wrap diffuse+specular+fresnel rim+gamma
+const VS = 'precision mediump float;attribute vec3 p;attribute vec3 n;attribute vec3 col;attribute float pid;attribute float st;attribute vec3 off;attribute vec4 mot;attribute float bone;attribute vec4 seg;uniform float segOn;uniform vec4 segQ[34];uniform vec3 segT[34];vec4 getQ(float i){vec4 q=segQ[0];if(i>0.5)q=segQ[1];if(i>1.5)q=segQ[2];if(i>2.5)q=segQ[3];if(i>3.5)q=segQ[4];if(i>4.5)q=segQ[5];if(i>5.5)q=segQ[6];if(i>6.5)q=segQ[7];if(i>7.5)q=segQ[8];if(i>8.5)q=segQ[9];if(i>9.5)q=segQ[10];if(i>10.5)q=segQ[11];if(i>11.5)q=segQ[12];if(i>12.5)q=segQ[13];if(i>13.5)q=segQ[14];if(i>14.5)q=segQ[15];if(i>15.5)q=segQ[16];if(i>16.5)q=segQ[17];if(i>17.5)q=segQ[18];if(i>18.5)q=segQ[19];if(i>19.5)q=segQ[20];if(i>20.5)q=segQ[21];if(i>21.5)q=segQ[22];if(i>22.5)q=segQ[23];if(i>23.5)q=segQ[24];if(i>24.5)q=segQ[25];if(i>25.5)q=segQ[26];if(i>26.5)q=segQ[27];if(i>27.5)q=segQ[28];if(i>28.5)q=segQ[29];if(i>29.5)q=segQ[30];if(i>30.5)q=segQ[31];if(i>31.5)q=segQ[32];if(i>32.5)q=segQ[33];return q;}vec3 getT(float i){vec3 t=segT[0];if(i>0.5)t=segT[1];if(i>1.5)t=segT[2];if(i>2.5)t=segT[3];if(i>3.5)t=segT[4];if(i>4.5)t=segT[5];if(i>5.5)t=segT[6];if(i>6.5)t=segT[7];if(i>7.5)t=segT[8];if(i>8.5)t=segT[9];if(i>9.5)t=segT[10];if(i>10.5)t=segT[11];if(i>11.5)t=segT[12];if(i>12.5)t=segT[13];if(i>13.5)t=segT[14];if(i>14.5)t=segT[15];if(i>15.5)t=segT[16];if(i>16.5)t=segT[17];if(i>17.5)t=segT[18];if(i>18.5)t=segT[19];if(i>19.5)t=segT[20];if(i>20.5)t=segT[21];if(i>21.5)t=segT[22];if(i>22.5)t=segT[23];if(i>23.5)t=segT[24];if(i>24.5)t=segT[25];if(i>25.5)t=segT[26];if(i>26.5)t=segT[27];if(i>27.5)t=segT[28];if(i>28.5)t=segT[29];if(i>29.5)t=segT[30];if(i>30.5)t=segT[31];if(i>31.5)t=segT[32];if(i>32.5)t=segT[33];return t;}vec3 qrot(vec4 q,vec3 v){return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);}uniform mat4 vp;uniform float explode;uniform float motOn;uniform float motAngle;uniform float motTwist;uniform float motBulge;uniform float motAct;uniform vec3 motPivot;uniform vec3 motAxis;uniform vec3 motTrans;uniform float heartOn;uniform float heartPhase;uniform vec3 heartCenter;uniform float heartBase;uniform float skelOn;uniform float skelPhase;uniform vec3 skelCenter;varying vec3 vn;varying vec3 vc;varying float vst;varying vec3 vid;varying float wy;varying vec3 wp3;varying float vrole;varying float vbone;vec3 rot(vec3 v,vec3 ax,float a){float c=cos(a);float s=sin(a);return v*c+cross(ax,v)*s+ax*dot(ax,v)*(1.0-c);}float hpulse(float x,float c,float w){float d=abs(x-c);d=min(d,1.0-d);return exp(-d*d/(w*w));}void main(){vc=col;vst=st;vrole=mot.y;vbone=bone;float id=pid;vid=vec3(mod(id,256.0),mod(floor(id/256.0),256.0),floor(id/65536.0))/255.0;vec3 wp=p;vec3 nn=n;if(segOn>0.5){vec4 qa=getQ(seg.x);vec4 qb=getQ(seg.y);vec3 ta=getT(seg.x);vec3 tb=getT(seg.y);float wb=seg.z;vec4 da=0.5*vec4(ta.x*qa.w+ta.y*qa.z-ta.z*qa.y,ta.y*qa.w+ta.z*qa.x-ta.x*qa.z,ta.z*qa.w+ta.x*qa.y-ta.y*qa.x,-ta.x*qa.x-ta.y*qa.y-ta.z*qa.z);vec4 db=0.5*vec4(tb.x*qb.w+tb.y*qb.z-tb.z*qb.y,tb.y*qb.w+tb.z*qb.x-tb.x*qb.z,tb.z*qb.w+tb.x*qb.y-tb.y*qb.x,-tb.x*qb.x-tb.y*qb.y-tb.z*qb.z);if(dot(qa,qb)<0.0){qb=-qb;db=-db;}vec4 q=mix(qa,qb,wb);vec4 dq=mix(da,db,wb);float ql=length(q);q/=ql;dq/=ql;vec3 tt=2.0*vec3(dq.x*q.w-dq.w*q.x-dq.y*q.z+dq.z*q.y,dq.y*q.w-dq.w*q.y-dq.z*q.x+dq.x*q.z,dq.z*q.w-dq.w*q.z-dq.x*q.y+dq.y*q.x);wp=qrot(q,p)+tt;nn=normalize(qrot(q,n));float b2=mot.y>0.5?motBulge:(mot.y<-0.5?-motBulge*0.45:(mot.y>0.2?motBulge*0.55:0.0));wp+=nn*b2*seg.w*motAct;}else if(motOn>0.5){float w=mot.x;vec3 rp=rot(p-motPivot,motAxis,motAngle)+motPivot;rp=rot(rp-motPivot,vec3(0.0,1.0,0.0),motTwist)+motPivot+motTrans;wp=mix(p,rp,w);nn=normalize(mix(n,rot(n,motAxis,motAngle),w));vec3 rad=normalize(vec3(n.x,0.0,n.z)+vec3(0.0001,0.0,0.0));float b=mot.y>0.5?motBulge:(mot.y<-0.5?-motBulge*0.45:(mot.y>0.2?motBulge*0.55:0.0));wp+=rad*b*mot.z*motAct;}if(heartOn>0.5&&mot.x>0.01){float atr=hpulse(heartPhase,0.10,0.055);float vent=hpulse(heartPhase,0.30,0.115);float k=mot.y>0.75?vent:(mot.y>0.25?atr:0.0);float amp=mot.y>0.75?0.16:0.11;float sc=1.0-amp*k*mot.x;wp=heartCenter+(wp-heartCenter)*sc;if(mot.y<-0.5){float openAmt=mot.y<-1.5?hpulse(heartPhase,0.34,0.13):hpulse(heartPhase,0.80,0.20);vec3 hinge=heartCenter+vec3(0.0,(mot.w-0.5)*0.08,0.0);wp=rot(wp-hinge,vec3(1.0,0.0,0.0),openAmt*0.38*mot.z*mot.x)+hinge;}wp=rot(wp-heartCenter,vec3(0.0,1.0,0.0),(1.0-mot.w)*vent*0.10*mot.x)+heartCenter;wp.y+=(heartBase-wp.y)*vent*0.055*mot.x*(mot.y>0.25?1.0:0.35);nn=normalize(nn);}if(skelOn>0.5&&mot.x>0.01){float br=sin(skelPhase*6.28318);float br2=sin(skelPhase*12.56636); if(mot.y>0.5&&mot.y<1.5){vec3 rad=vec3(wp.x-skelCenter.x,0.0,wp.z-skelCenter.z);wp+=rad*(0.022*(0.5+0.5*br));wp.y+=0.006*(0.5+0.5*br);} else if(mot.y>1.5&&mot.y<2.5){wp.x+=0.010*br2*mot.w;} else if(mot.y>2.5&&mot.y<3.5){wp.y+=0.008*br;wp=rot(wp-skelCenter,vec3(0.0,1.0,0.0),0.03*br2)+skelCenter;} else if(mot.y>3.5&&mot.y<4.5){wp.y+=0.008*br-0.012*(0.5+0.5*sin(skelPhase*6.28318+1.2));} else if(mot.y>4.5&&mot.y<5.5){wp.y+=0.010*(0.5+0.5*br);} else {wp.x+=0.006*br2*(1.0-mot.w);wp.y+=0.004*br;}} vn=nn;wp+=off*explode;wy=wp.y;wp3=wp;gl_Position=vp*vec4(wp,1.0);}'; // v5.231 muscle motion skinning: distal rotation + belly bulge
+const FS = 'precision mediump float;varying vec3 vn;varying vec3 vc;varying float vst;varying float wy;varying vec3 wp3;varying float vrole;varying float vbone;uniform vec3 ld;uniform float ghostPass;uniform float clipY;uniform float clipOn;uniform float clipDir;uniform float clipAxis;uniform float motAct;void main(){if(vst<0.5)discard;float cc=clipAxis<0.5?wp3.x:(clipAxis<1.5?wp3.y:wp3.z);if(clipOn>0.5&&(cc-clipY)*clipDir>0.0)discard;bool ghost=(vst>1.5&&vst<2.5)||(vst>5.5&&vst<8.5);if(ghostPass>0.5&&!ghost)discard;if(ghostPass<0.5&&ghost)discard;vec3 tint=vec3(0.0);if(vst>8.5)tint=vec3(0.08,0.14,0.30);else if(vst>2.5&&vst<3.5)tint=vec3(0.05,0.04,0.0);else if(vst>3.5&&vst<4.5)tint=vec3(0.26,0.20,0.02);else if(vst>4.5&&vst<5.5)tint=vec3(0.30,0.22,0.0);if(vrole>0.5)tint+=vec3(0.20,0.02,0.0)*motAct;else if(vrole>0.2)tint+=vec3(0.22,0.11,0.0)*motAct;else if(vrole<-0.5)tint+=vec3(0.0,0.03,0.10)*motAct;float al=vst>8.5?1.0:vst>7.5?0.12:vst>6.5?0.42:vst>5.5?0.65:ghost?0.16:1.0;vec3 N=normalize(vn);vec3 L=normalize(ld);float dif=max(dot(N,L),0.0);float wrap=pow(clamp((dot(N,L)+0.55)/1.55,0.0,1.0),1.6);float hemi=0.5+0.5*N.y;vec3 H=normalize(L+vec3(0.0,0.25,1.0));float spec=pow(max(dot(N,H),0.0),42.0)*0.28;float _fr=1.0-abs(N.z);float fres=_fr*_fr*_fr*0.16;vec3 col=vc*(0.24+0.30*hemi+0.62*wrap+0.22*dif+0.12*max(dot(N,normalize(vec3(-L.x,0.4,-L.z))),0.0))+tint+vec3(spec)+vec3(0.92,0.88,0.80)*fres;col=pow(clamp(col,0.0,1.0),vec3(0.98));if(vst>2.5&&vst<3.5){float gr=dot(col,vec3(0.333));col=pow(clamp(mix(vec3(gr),col,1.45)*1.06,0.0,1.0),vec3(0.88));}if(ghost)col=mix(col,vec3(0.42,0.46,0.54),0.30);if(vbone>0.5){float _rm=1.0-abs(N.z);float rim=_rm*_rm;col=mix(col,vec3(0.96,0.92,0.85),rim*0.18);}gl_FragColor=vec4(col,al);}'; // v5.231 studio lighting: hemisphere+wrap diffuse+specular+fresnel rim+gamma
 const FSID = 'precision mediump float;varying float vst;varying vec3 vid;varying float wy;varying vec3 wp3;uniform float clipY;uniform float clipOn;uniform float clipDir;uniform float clipAxis;uniform float pickGhost;void main(){if(vst<0.5)discard;bool ghost=(vst>1.5&&vst<2.5)||(vst>5.5&&vst<8.5);if(ghost&&pickGhost<0.5)discard; /* v5.384 Fariss: «مرات بضغط عضو المؤشر بمش لي عضو اخر» — transparent ghost parts in FRONT of the solid organ were stealing the tap in the id pass; solid wins first, ghost only if nothing solid under the finger */float cc=clipAxis<0.5?wp3.x:(clipAxis<1.5?wp3.y:wp3.z);if(clipOn>0.5&&(cc-clipY)*clipDir>0.0)discard;gl_FragColor=vec4(vid,1.0);}';
 function persp(f, a, n, fa) { const t = 1 / Math.tan(f / 2); return [t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0]; }
 function lookAt(e, c, u) { let z = [e[0] - c[0], e[1] - c[1], e[2] - c[2]]; let l = Math.hypot(...z) || 1; z = z.map((v) => v / l); let x = [u[1] * z[2] - u[2] * z[1], u[2] * z[0] - u[0] * z[2], u[0] * z[1] - u[1] * z[0]]; l = Math.hypot(...x) || 1; x = x.map((v) => v / l); const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
   return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]; }
 
 function css() { if (document.getElementById('an-css')) return; const s = document.createElement('style'); s.id = 'an-css'; s.textContent = `
-.an{display:flex;flex-direction:column;gap:4px;height:100%;min-height:300px}.an-stage{flex:1;min-height:0}.an-nav{gap:4px}.an-chip{padding:7px 11px}.an-bar input[type=search]{padding:8px 11px}.an-views{flex-direction:row;flex-wrap:wrap;max-width:76%}.an-views button{padding:6px 8px;font-size:.72rem}.an-card{bottom:88px;max-height:44%;overflow:auto}.an-foot{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-inline-end:84px;padding-bottom:2px}
-.an-nav{display:grid;gap:6px;flex:none}
-.an-nav .an-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-.an-nav .an-bar::-webkit-scrollbar{display:none}
-.an-nav .an-chip{flex:none;white-space:nowrap}
+.an{display:flex;flex-direction:column;gap:4px;height:100%;min-height:300px}.an-stage{flex:1;min-height:0}.an-chip{padding:7px 11px}.an-bar input[type=search]{padding:8px 11px}.an-views{flex-direction:row;flex-wrap:wrap;max-width:76%}.an-views button{padding:6px 8px;font-size:.72rem}.an-card{bottom:88px;max-height:44%;overflow:auto}.an-foot{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-inline-end:84px;padding-bottom:2px}
 .an-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.an-bar input[type=search]{flex:1;min-width:140px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-size:16px}
 .an-chip{padding:8px 12px;border-radius:99px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.85rem;cursor:pointer}.an-chip[aria-pressed=true]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .an-stage{position:relative;flex:1;min-height:0;border:1px solid var(--border);border-radius:16px;overflow:hidden;background:linear-gradient(180deg,var(--surface2),var(--surface))}.an-stage canvas.gl{width:100%;height:100%;display:block;touch-action:none}
 .an-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}.an-labels canvas{position:absolute;inset:0;width:100%;height:100%}
-.an-lab{position:absolute;transform:translate(-50%,-50%);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:2px 7px;font-size:.68rem;line-height:1.25;white-space:nowrap;box-shadow:var(--shadow);pointer-events:auto;cursor:pointer;max-width:150px;overflow:hidden;text-overflow:ellipsis}
-.an-lab.sel{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.an-lab{position:absolute;transform:translate(-50%,-50%);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:2px 7px;font-size:.68rem;line-height:1.25;white-space:nowrap;box-shadow:var(--shadow);pointer-events:auto;cursor:pointer;max-width:min(240px,72vw);white-space:normal;text-align:center;overflow:visible;word-break:normal;overflow-wrap:break-word}
+.an-lab.sel{background:var(--surface);color:var(--text);border-color:var(--accent);font-weight:700}
 .an-views{position:absolute;top:8px;inset-inline-start:8px;display:flex;flex-direction:column;gap:6px;z-index:2}.an-views button{padding:6px 10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.75rem;opacity:.92}
 .an-card{position:absolute;inset-inline:8px;bottom:8px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:10px 12px;box-shadow:var(--shadow);display:grid;gap:6px;z-index:2}
 .an-card b{font-size:1.05rem}.an-explain{display:grid;gap:7px;border-top:1px solid var(--border);padding-top:9px}.an-explain textarea{width:100%;box-sizing:border-box;min-height:74px;resize:vertical;border:1px solid var(--border);border-radius:12px;padding:10px;background:var(--surface);color:var(--text);font:inherit;font-size:16px;line-height:1.7}.an-explain label{font-weight:800}.an-note-colors{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.an-note-colors button{width:34px;height:34px;min-height:34px;border-radius:50%;border:2px solid var(--border);cursor:pointer;padding:0}.an-note-colors button[aria-pressed=true]{outline:3px solid var(--accent);outline-offset:2px}.an-explain .note-status{font-size:.78rem;opacity:.72}.an-card .en{direction:ltr;text-align:start;opacity:.8;font-size:.85rem}.an-act{display:flex;gap:6px;flex-wrap:wrap}.an-act button{padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}.an-act button.pri{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
-.an-list{position:absolute;top:0;bottom:0;inset-inline-end:0;width:min(330px,86%);background:var(--surface);border-inline-start:1px solid var(--border);overflow:auto;z-index:3}
+.an-list{position:absolute;top:0;bottom:0;inset-inline-end:0;width:min(330px,86%);background:var(--surface);border-inline-start:1px solid var(--border);overflow:auto;z-index:3}.an-list.an-search-suggest{position:absolute!important;top:56px;bottom:auto;inset-inline:8px;width:auto;max-height:55dvh;z-index:35;border:1px solid var(--border);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.35)}.an-oi-box{overflow-wrap:anywhere;word-break:break-word}
 .an-lower{position:fixed;inset:0;width:100%;height:100dvh;z-index:60;background:var(--surface);overflow-x:hidden}.an-lower .an-lesson{max-width:100%;box-sizing:border-box}.an-sync,.an-private-map{min-width:0;overflow-wrap:anywhere}.an-sync>*{min-width:0}.an-lower-head{display:flex;gap:8px;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface);padding:6px 0;z-index:7}.an-lower-head .an-chip{white-space:nowrap;flex:none}.an-lesson{max-width:860px;margin:auto}.an-lesson h3{margin:8px 0 2px}.an-lesson h4{margin:16px 0 4px}.an-lesson p{line-height:1.9;margin:4px 0}.an-lesson table{width:100%;border-collapse:collapse;font-size:.85rem}.an-lesson td,.an-lesson th{border:1px solid var(--border);padding:6px;text-align:start;vertical-align:top}.an-continue{width:100%;padding:14px;font-size:1rem}.an-lower-search{width:100%;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-size:16px;margin:10px 0}.an-unit{border:1px solid var(--border);border-radius:12px;margin:8px 0;padding:8px}.an-unit summary{cursor:pointer;font-weight:700;padding:6px}.an-lesson-row{width:100%;background:none;border:0;border-bottom:1px solid var(--border);color:var(--text);text-align:start;min-height:48px}.an-flash{padding:16px;cursor:pointer;min-height:96px}.an-page-grid{display:flex;flex-wrap:wrap;gap:6px}.an-private{border:2px solid var(--accent);border-radius:14px;padding:12px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;background:var(--accent-soft)}.an-private h4{margin:0}.an-private .pdf-viewer{height:calc(100dvh - 285px);min-height:360px}.an-private .pdf-viewer.rd-full{position:relative!important;inset:auto;z-index:auto;height:calc(100dvh - 285px)!important}.an-private .rd-float{display:none!important}.an-private-map{display:flex;gap:6px;flex-wrap:wrap;align-items:center;position:sticky;top:0;z-index:6;background:var(--surface);padding:8px 0;max-height:34dvh;overflow:auto;border-bottom:1px solid var(--border)}.an-private .pdf-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.an-private .pdf-bar::-webkit-scrollbar{display:none}.an-private .pdf-bar>*{flex:none}.an-private .pdf-page-input{width:64px;flex:none}.an-private .pdf-bar button{white-space:nowrap}.an .an-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.an .an-bar::-webkit-scrollbar{display:none}.an .an-bar>*{flex:none}.an .an-bar input[type=search]{flex:1 0 160px}.an-lower .an-lesson{padding-bottom:110px}.an-private>p.small.muted{display:none}.an-private .pdf-tools-strip{display:none!important}.an-private .pdf-bar{gap:4px;padding:6px}.an-private .pdf-bar button{min-height:40px;padding:6px 10px}.an-private .an-act button{min-height:40px}.an-sync{flex-basis:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-top:1px solid var(--border);padding-top:8px}.an-sync .an-sync-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.an-sync button[disabled]{opacity:.55;cursor:not-allowed}.an-sync .an-chip,.an-private-map .an-chip{min-height:44px}.an-private-map .an-chip{padding:6px 10px}.an-lower button:focus-visible,.an-lower summary:focus-visible,.an-flash:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.an-row{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);cursor:pointer}.an-row[aria-selected=true]{background:var(--accent-soft)}.an-row span.grow{flex:1}.an-row .en{display:block;direction:ltr;text-align:start;font-size:.72rem;opacity:.7}.an-row button{border:0;background:none;color:var(--text);font-size:1.1rem}
+.an-row{display:flex;gap:8px;align-items:center;min-height:44px;box-sizing:border-box;padding:8px 12px;border-bottom:1px solid var(--border);cursor:pointer}.an-row[aria-selected=true]{background:var(--accent-soft)}.an-row span.grow{flex:1}.an-row .en{display:block;direction:ltr;text-align:start;font-size:.72rem;opacity:.7}.an-row button{border:0;background:none;color:var(--text);font-size:1.1rem}
 .an-opts{display:grid;gap:6px}.an-opts button{padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);text-align:start}.an-opts button.ok{background:#1a7f4b;color:#fff}.an-opts button.bad{background:#b3261e;color:#fff}
 .an-crumb{border:0;background:none;color:var(--accent);cursor:pointer;padding:2px 2px;font-size:.85rem;text-decoration:underline}
 .an-foot{font-size:.72rem;opacity:.75}.an [hidden]{display:none!important}
-body.an-focus-on .an-oldtools,body.an-focus-on .an-bar{opacity:.25;pointer-events:none}.an-badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:.68rem;border:1px solid var(--border);vertical-align:middle}
+.an-badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:.68rem;border:1px solid var(--border);vertical-align:middle}
 .an-badge.ok{background:#e6f4ea;color:#14532d;border-color:#9fd3ae}.an-badge.std{background:#eef2ff;color:#26348a;border-color:#b9c4f5}.an-badge.warn{background:#fdf0e0;color:#7a4a00;border-color:#f2cf9a}
 .an-prov{font-size:.62rem;opacity:.75;border:1px solid var(--border);border-radius:6px;padding:0 4px;margin-inline-start:3px;vertical-align:super}
 .an-cov{padding:10px 12px;display:grid;gap:8px}.an-cov h4{margin:4px 0 0}.an-cov table{width:100%;border-collapse:collapse;font-size:.75rem}.an-cov td,.an-cov th{border-bottom:1px solid var(--border);padding:4px 2px;text-align:start}.an-cov .gap{color:#8a5a00}.an-prog{height:8px;border-radius:99px;background:var(--surface2);overflow:hidden}.an-prog i{display:block;height:100%;background:var(--accent);width:0}.an-views{flex-direction:row;flex-wrap:wrap;max-width:78%}.an-views button{padding:6px 9px;font-size:.72rem}.an-card{bottom:88px}.an-stage{min-height:0}
@@ -598,7 +621,7 @@ body.an-focus-on .an-oldtools,body.an-focus-on .an-bar{opacity:.25;pointer-event
 .an-lower.an-sheet-mode{inset:auto 0 0 0;height:var(--an-panel-h,62dvh);overflow:hidden;border-top:3px solid var(--accent);border-radius:18px 18px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.25);display:flex;flex-direction:column;padding:0}
 .an-lower.an-sheet-mode:not(.an-split-panel){height:100dvh;border-radius:0}
 .an-sheet{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--surface)}
-.an-sheet-handle{flex:none;height:14px;display:grid;place-items:center;cursor:ns-resize;touch-action:none}
+.an-sheet-handle{flex:none;min-height:44px;height:44px;display:grid;place-items:center;cursor:ns-resize;touch-action:none}
 .an-sheet-handle i{width:44px;height:5px;border-radius:99px;background:var(--border);display:block}
 .an-sheet-head{flex:none;display:flex;align-items:center;gap:6px;padding:0 8px 4px;min-height:42px}
 .an-sheet-head .an-chip{min-height:40px;padding:6px 10px;white-space:nowrap;flex:none}
@@ -615,7 +638,7 @@ body.an-focus-on .an-oldtools,body.an-focus-on .an-bar{opacity:.25;pointer-event
 .an-terms::-webkit-scrollbar{display:none}
 .an-terms>*{flex:none}
 .an-terms .an-chip{min-height:40px;padding:6px 10px;white-space:nowrap}
-.an-terms-label{font-size:.72rem;opacity:.75;white-space:nowrap}.an-oldtools{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;align-items:center;padding:6px;border:1px solid var(--border);border-radius:12px}.an-oldtools>*{flex:none}.an-oldtools::-webkit-scrollbar{display:none}.an-chip{min-height:44px}.an-views button{min-height:44px;min-width:44px}.an-lab{padding:6px 10px;min-height:32px}.an-oldtools label{display:inline-flex;gap:5px;align-items:center;font-size:.78rem}.an-oldtools input[type=range]{width:90px}.an-compass{position:absolute;top:8px;inset-inline-end:8px;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:5px 8px;font-size:.7rem;direction:ltr}
+.an-terms-label{font-size:.72rem;opacity:.75;white-space:nowrap}.an-tools-controls{display:contents}.an-chip{min-height:44px}.an-views button{min-height:44px;min-width:44px}.an-lab{padding:6px 10px;min-height:32px}.an-drawer label{display:inline-flex;gap:5px;align-items:center;font-size:.78rem}.an-drawer input[type=range]{width:90px}.an-compass{position:absolute;top:8px;inset-inline-end:8px;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:5px 8px;font-size:.7rem;direction:ltr}
 .an-more{position:absolute;inset:auto 0 0 0;max-height:84%;overflow:auto;background:var(--surface);border-top:2px solid var(--accent);border-radius:16px 16px 0 0;box-shadow:0 -10px 34px rgba(0,0,0,.3);padding:10px 12px calc(12px + env(safe-area-inset-bottom));z-index:8;display:grid;gap:8px}
 .an-more[hidden]{display:none!important}
 .an-more .an-act button{min-height:44px}
@@ -636,7 +659,7 @@ body.an-split-on #apex-ai-fab,body.an-split-on .fp-root{display:none!important}
 .an-chip{transition:transform .15s ease,background .15s ease,border-color .15s ease}
 @media(hover:hover){.an-chip:hover,.an-views button:hover{border-color:var(--accent)}}
 .an-chip input[type=range]{width:110px;min-height:32px;padding:0;border:0;background:transparent;accent-color:var(--accent);cursor:pointer}
-.an-oldtools input[type=range]{accent-color:var(--accent);cursor:pointer}
+.an-drawer input[type=range]{accent-color:var(--accent);cursor:pointer}
 .an-lab{font-weight:600;left:0;top:0;will-change:transform} /* v5.373 Fariss label jitter: NO left/top transition (retargeted every frame = rubber-band shake), position by transform only, no backdrop blur over moving WebGL */
 .an-lab.sel{box-shadow:0 4px 14px rgba(105,72,204,.4)}
 .an-card{animation:an-rise .22s ease}
@@ -662,6 +685,7 @@ body.an-split-on #apex-ai-fab,body.an-split-on .fp-root{display:none!important}
    card close button + list close row + the bar toggles. */
 .an>.an-stage{min-height:160px}
 .an>.an-card{position:static;inset:auto;bottom:auto;max-height:38dvh;overflow:auto;flex:none}
+
 .an>.an-list{position:static;inset:auto;width:auto;max-height:38dvh;overflow:auto;flex:none;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
 /* v5.410 Fariss: point notes/labels (pins) + draggable name label.
    Chips sit in the labels layer (pointer-events auto), drag by transform
@@ -678,17 +702,19 @@ body.an-split-on #apex-ai-fab,body.an-split-on .fp-root{display:none!important}
 .an-pin-editor b{font-size:.95rem}
 .an-pin-editor input,.an-pin-editor textarea{width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:10px;padding:9px 10px;background:var(--surface);color:var(--text);font:inherit;font-size:16px}
 .an-pin-editor textarea{min-height:64px;resize:vertical;line-height:1.6}
-.an-region-bar{display:flex;gap:6px;flex:none}.an-region-bar .an-chip{flex:none;white-space:nowrap}
-.an-root.an-studio-root .an>.an-region-bar.an-region-bar{display:flex!important;position:absolute;top:62px;inset-inline-start:8px;z-index:10}
+/* region bar lives in the Systems drawer only (old absolute overlay deleted) */
 .an-root.an-studio-root .an>.an-list.an-list[data-anatomy-regions]:not([hidden]){display:block!important;position:absolute;top:108px;inset-inline:8px;z-index:11;max-height:62%;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:8px}
 `; document.head.append(s); }
 
 const okBuf = (r) => r.ok && !/text\/html/.test(r.headers.get('content-type') || '');
-async function fetchBuf(u, onProg) { const r = await fetch(u); if (!okBuf(r)) return null; const total = +r.headers.get('content-length') || 0;
-  if (!r.body || !r.body.getReader) return r.arrayBuffer();
+async function fetchBuf(u, onProg) { const ctl = new AbortController(); let stall = setTimeout(() => ctl.abort(), 20000);
+  const arm = () => { clearTimeout(stall); stall = setTimeout(() => ctl.abort(), 20000); }; /* weak network: abort only on 20s of silence, never mid-progress */
+  try { const r = await fetch(u, { signal: ctl.signal }); if (!okBuf(r)) { clearTimeout(stall); return null; } const total = +r.headers.get('content-length') || 0;
+  if (!r.body || !r.body.getReader) { const b = await r.arrayBuffer(); clearTimeout(stall); return b; }
   const rd = r.body.getReader(); const chunks = []; let got = 0;
-  for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; if (onProg) onProg(total ? got / total : -1, got); }
-  const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out.buffer; }
+  for (;;) { const { done, value } = await rd.read(); if (done) break; arm(); chunks.push(value); got += value.length; if (onProg) onProg(total ? got / total : -1, got); }
+  clearTimeout(stall);
+  const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out.buffer; } catch (e) { clearTimeout(stall); throw e; } }
 async function loadPkg(pk, onProg) {
   let c = null; try { c = await caches.open(CACHE); } catch (e) { /* no cache API */ }
   // Cache-first: the viewer's bare-name key, or the service worker's full-URL runtime key.
@@ -701,20 +727,29 @@ async function keepPkg(name, buf) { try { await (await caches.open(CACHE)).put(n
 async function getStats() { try { return (await db.kvGet('stats', STATS_KEY, {})) || {}; } catch (e) { return {}; } }
 
 async function render(root) {
-  css(); root.textContent = ''; root.style.display = 'flex'; root.style.flexDirection = 'column'; root.style.gap = '4px'; root.classList.add('an-root'); root.style.height = 'calc(100dvh - 112px)'; root.style.minHeight = '420px'; const nav = h('div', { class: 'an-nav' }); const wrap = h('div', { class: 'an' }); wrap.style.flex = '1'; wrap.style.minHeight = '0'; const decisiveSpotter = h('div', { id: 'decisive-spotter' }); root.append(nav, decisiveSpotter, wrap); if (window.ApexDecisive) window.ApexDecisive.mount('spotter', decisiveSpotter);
-  const sysBar = h('div', { class: 'an-bar' }); const subBar = h('div', { class: 'an-bar' }); nav.append(sysBar, subBar);
+  css(); root.textContent = ''; root.style.display = 'flex'; root.style.flexDirection = 'column'; root.style.gap = '4px'; root.classList.add('an-root'); root.style.height = 'calc(100dvh - 112px)'; root.style.minHeight = '420px'; const wrap = h('div', { class: 'an' }); wrap.style.flex = '1'; wrap.style.minHeight = '0'; const decisiveSpotter = h('div', { id: 'decisive-spotter' }); root.append(decisiveSpotter, wrap); /* Fariss 2026-12-29: hidden anatomy studio deleted — no legacy nav/bars are built in the DOM at all */ if (window.ApexDecisive) window.ApexDecisive.mount('spotter', decisiveSpotter);
   /* v5.406 Fariss: living-model/trial button removed */
   let curSection = ''; let curSys = lastSys;
   let token = 0;
   const drawNav = (sk, pid) => {
-    sysBar.textContent = ''; SYSTEMS.forEach((sy) => sysBar.append(h('button', { class: 'an-chip', type: 'button', 'aria-pressed': String(sy.k === sk), onclick: () => open(sy.k, lastPk[sy.k]) }, sy.n[1])));
-    subBar.textContent = ''; const S = SYSTEMS.find((x) => x.k === sk); if (S.pk.length > 1) S.pk.forEach((p) => subBar.append(h('button', { class: 'an-chip', type: 'button', 'aria-pressed': String(p.id === pid), onclick: () => open(sk, p.id) }, p.n[1])));
-    if (sk === 'joints' || sk === 'skeleton' || sk === 'muscles') JOINT_PRESETS.forEach((j) => subBar.append(h('button', { class: 'an-chip', type: 'button', onclick: () => { if (window.__anatomy && window.__anatomy.focusJoint) window.__anatomy.focusJoint(j.id); } }, '🦴 ' + j.n[1])));
+    /* Data only: the calm Systems drawer renders these; no hidden
+       duplicate system/sub bars exist underneath it. */
+    const S = SYSTEMS.find((x) => x.k === sk) || SYSTEMS[0];
+    window.__anatomyNav = {
+      systems: SYSTEMS.map((sy) => ({ k: sy.k, en: sy.n[1], ar: sy.n[0] })),
+      packs: S.pk.length > 1 ? S.pk.map((p) => ({ id: p.id, en: p.n[1], ar: p.n[0] })) : [],
+      joints: (sk === 'joints' || sk === 'skeleton' || sk === 'muscles')
+        ? JOINT_PRESETS.map((j) => ({ id: j.id, en: j.n[1], ar: j.n[0] })) : [],
+      current: sk, pack: pid,
+      open: (k, p) => open(k, p === undefined ? lastPk[k] : p),
+      focusJoint: (id) => { if (window.__anatomy && window.__anatomy.focusJoint) window.__anatomy.focusJoint(id); },
+    };
+    window.dispatchEvent(new Event('apex-anatomy-nav'));
   };
   async function open(sk, pid) {
     const S = SYSTEMS.find((x) => x.k === sk) || SYSTEMS[0]; const pk = S.pk.find((p) => p.id === pid) || S.pk[0]; lastSys = S.k; curSys = S.k; curSection = S.n[1] + (S.pk.length > 1 ? ' — ' + pk.n[1] : ''); lastPk[S.k] = pk.id; drawNav(S.k, pk.id); const my = ++token;
     const progBar = h('i'); const progTxt = h('p', { class: 'small muted' }, L('جارٍ التحميل…', 'Loading…'));
-    wrap.textContent = ''; wrap.append(h('div', { class: 'card', role: 'status', 'aria-live': 'polite' }, h('p', null, L('جارٍ تحميل ', 'Loading ') + pk.n[1] + '…'), h('div', { class: 'an-prog' }, progBar), progTxt, h('div', { class: 'an-skel', 'aria-hidden': 'true' })));
+    wrap.textContent = ''; wrap.append(h('div', { class: 'card an-loading', role: 'status', 'aria-live': 'polite' }, h('p', null, L('جارٍ تحميل ', 'Loading ') + pk.n[1] + '…'), h('div', { class: 'an-prog' }, progBar), progTxt, h('div', { class: 'an-skel', 'aria-hidden': 'true' })));
     await loadNames(); if (my !== token) return;
     timing = { t0: performance.now() };
     // Progressive: fetch packs in parallel, parse one-by-one yielding to the
@@ -746,7 +781,7 @@ async function render(root) {
     timing.parseMs = performance.now() - timing.t0 - timing.fetchMs;
     if (model) { start(model);
       if (needsUpgrade) { // full quality in idle time only; never on data-saver/2g
-        const conn = navigator.connection; const saveData = !!(conn && (conn.saveData || /2g/.test(conn.effectiveType || '')));
+        const conn = navigator.connection; const saveData = !!(conn && (conn.saveData || /2g/.test(conn.effectiveType || ''))) || window.__apexAutoLargeAllowed === false;
         const upgradeJob = async () => { if (my !== token) return;
           window.__anatomy?.setLoadStatus?.(L('جارٍ تحسين الجودة…', 'Enhancing quality…'));
           const hi = await loadModel(pk.f, false);
@@ -762,19 +797,19 @@ async function render(root) {
     pick.addEventListener('change', async () => { const f = pick.files[0]; if (!f) return; try { const buf = await f.arrayBuffer(); const m = await parseGltf(buf); await keepPkg(pk.f[0], buf); start(m); toast(L('تم تحميل النموذج وحفظه للعمل بدون إنترنت', 'Model loaded and saved for offline use'), 'ok'); } catch (e) { toast(L('تعذّر قراءة الملف', 'Could not read the file'), 'err'); } });
     wrap.textContent = ''; const retryBtn = h('button', { class: 'btn', type: 'button', onclick: () => open(sk, pk.id) }, L('إعادة المحاولة', 'Retry'));
     const onOnlineRetry = () => { window.removeEventListener('online', onOnlineRetry); open(sk, pk.id); }; window.addEventListener('online', onOnlineRetry);
-    wrap.append(h('div', { class: 'card' }, h('h3', null, L('النموذج لم يُحفظ على جهازك بعد', 'This model is not saved on your device yet')), h('p', { class: 'small' }, L('أنت غير متصل الآن، وهذا النموذج (' + pk.f[0] + ') لم يصل جهازك من قبل. افتحه مرة واحدة وأنت متصل وسيُحفظ تلقائيًا للعمل بدون إنترنت بعدها — لا حاجة لأي ملف منك. سيُعاد التحميل تلقائيًا عند عودة الاتصال.', 'You are offline and this model (' + pk.f[0] + ') never reached your device. Open it once while online and it autosaves for offline use — no file needed from you. It will retry automatically when connection returns.')), retryBtn, h('button', { class: 'btn secondary', type: 'button', onclick: () => pick.click() }, L('أو اختر ملف GLB من جهازك (اختياري)', 'Or pick a GLB from your device (optional)')), pick, h('p', { class: 'an-foot' }, ATTRIBUTION))); // v5.231 honest offline state, no file demand
+    wrap.append(h('div', { class: 'card an-loading' }, h('h3', null, L('النموذج لم يُحفظ على جهازك بعد', 'This model is not saved on your device yet')), h('p', { class: 'small' }, L('أنت غير متصل الآن، وهذا النموذج (' + pk.f[0] + ') لم يصل جهازك من قبل. افتحه مرة واحدة وأنت متصل وسيُحفظ تلقائيًا للعمل بدون إنترنت بعدها — لا حاجة لأي ملف منك. سيُعاد التحميل تلقائيًا عند عودة الاتصال.', 'You are offline and this model (' + pk.f[0] + ') never reached your device. Open it once while online and it autosaves for offline use — no file needed from you. It will retry automatically when connection returns.')), retryBtn, h('button', { class: 'btn secondary', type: 'button', onclick: () => pick.click() }, L('أو اختر ملف GLB من جهازك (اختياري)', 'Or pick a GLB from your device (optional)')), pick, h('p', { class: 'an-foot' }, ATTRIBUTION))); // v5.231 honest offline state, no file demand
   }
   await open(lastSys, lastPk[lastSys]);
 
   function start(M) {
     if (activeDispose) { activeDispose(); activeDispose = null; } // free the previous system's GPU resources before mounting the next
     wrap.textContent = ''; let parts = M.parts;
-    const initPart = (p, layer) => { p.visible = p.visible !== false; p.dim = false; p.cat = layer || curSys; p.layer = layer || curSys; const m = nameOf(p); p.ar = m.ar; p.en = m.en; p.group = m.group; p.landmark = m.landmark; p.fma = m.fma; p.concept = m.concept; p.concept_ar = m.concept_ar; p.parent = m.parent; p.parentParts = m.parentParts; p.classes = m.classes; p.chain = m.chain; p.type = m.type; p.review = m.review;
-      p.bone = isBonePart(p); if (p.bone) p.color = hexRgb(boneColorHex(p.en, p.name));
+    const initPart = (p, layer) => { p.visible = p.visible !== false; p.dim = false; p.cat = layer || curSys; p.layer = layer || curSys; const m = nameOf(p); p.ar = m.ar; p.en = m.en; p.side = m.side || ''; p.group = m.group; p.landmark = m.landmark; p.fma = m.fma; p.concept = m.concept; p.concept_ar = m.concept_ar; p.parent = m.parent; p.parentParts = m.parentParts; p.classes = m.classes; p.chain = m.chain; p.type = m.type; p.review = m.review;
+      p._shell = (layer === 'skin' || /fascia|region of .*skin|^skin\b|\bskin$/i.test(m.en || '')) && !/tensor/i.test(m.en || ''); /* perf+Fariss: shell flag once, no regex per frame; skin/fascia never opaque */ p.bone = isBonePart(p); if (p.bone) p.color = hexRgb(boneColorHex(p.en, p.name));
       p.searchKey = normAr(p.ar) + ' ' + p.en.toLowerCase() + ' ' + p.name.toLowerCase() + ' ' + (p.fma || '').toLowerCase() + ' ' + (m.aliases_en || []).join(' ').toLowerCase() + ' ' + (p.group || '').toLowerCase() + ' ' + normAr(p.concept_ar) + ' ' + (p.concept || '') + ' ' + (p.chain || []).map((c) => normAr(c.ar) + ' ' + String(c.en).toLowerCase()).join(' ') + ' ' + (p.parent ? normAr(p.parent.ar) + ' ' + p.parent.en : '') + ' ' + p.classes.map((c) => normAr(c.ar) + ' ' + c.en).join(' '); };
     parts.forEach((p) => initPart(p, curSys));
     if (curSys === 'skeleton' && lastPk[curSys] === 'lower') { const NON_LOWER = new Set(['anterior chamber of eyeball','choroid','cornea','iris','lens','sclera','vitreous body','triquetral','process of organ','zone of bone organ']); parts.forEach((p) => { if (NON_LOWER.has((p.en || '').toLowerCase()) || /(finger|thumb)$/.test((p.en || '').toLowerCase())) p.visible = false; }); } // v5.215 exact non-lower element guard for skeleton-lower pack
-    let sel = -1; let selBonePart = null; let boneMax = false; let coloredKey = ''; let coloredSeg = null; const relSet = new Set(); let relFor = -1; /* v5.368 Fariss: ONE floating label only, always */ let q = ''; let quiz = null; let dimOthers = false; let flip = 0; let labelsOn = true; /* v5.290: labelsOn = tapped part's name tag enabled (never a multi-label cloud) */ let hlSet = null; let explode = 0; let explodeTarget = 0; let hover = -1; const motion = { on: 0, angle: 0, twist: 0, bulge: 0, act: 0, pivot: [0,0,0], axis: [1,0,0] }; const heart = { on: 0, playing: 0, bpm: 72, phase: 0, t: 0, center: [0,0,0], base: 0, parts: 0, chambers: 0, valves: 0, particles: 0, show: { rbc: 1, wbc: 1, plt: 1, plasma: 1 }, station: 0, flow: 0, skelOn: 0, skelPhase: 0, skelParts: 0, skelCenter: [0,0,0], edv: 120, esv: 50, chamberParts: 0, stationHl: 0 }; /* v5.240 real human heart pump */ let motionRaf = 0; let motionSetup = null; let oiShow = null; let oiRaf = 0; /* v10 OI: origin/insertion drawn + action */ let clipOn = false; let clipFrac = 0.5; let clipDir = 1; let clipAxis = 1; /* 0 sagittal x, 1 transverse y, 2 coronal z */ const layerOpacity = {}; const peeled = []; // v5.231 studio state // v5.162 exploded study amount 0..1 // owner rule: names only after tap; labels default OFF
+    let sel = -1; let selBonePart = null; let boneMax = false; let coloredKey = ''; let coloredSeg = null; const relSet = new Set(); let relFor = -1; /* v5.368 Fariss: ONE floating label only, always */ let q = ''; let quiz = null; let dimOthers = false; let flip = 0; let labelsOn = true; /* v5.290: labelsOn = tapped part's name tag enabled (never a multi-label cloud) */ let hlSet = null; let explode = 0; let explodeTarget = 0; let hover = -1; const motion = { on: 0, angle: 0, twist: 0, bulge: 0, act: 0, pivot: [0,0,0], axis: [1,0,0], trans: [0,0,0], segOn: 0, segQ: null, segT: null, world: null, skeleton: null, moveId: null, jointDeg: 0 }; /* Motion Engine 2: segment FK transforms */ const heart = { on: 0, playing: 0, bpm: 72, phase: 0, t: 0, center: [0,0,0], base: 0, parts: 0, chambers: 0, valves: 0, particles: 0, show: { rbc: 1, wbc: 1, plt: 1, plasma: 1 }, station: 0, flow: 0, skelOn: 0, skelPhase: 0, skelParts: 0, skelCenter: [0,0,0], edv: 120, esv: 50, chamberParts: 0, stationHl: 0 }; /* v5.240 real human heart pump */ let motionRaf = 0; let motionSetup = null; let oiShow = null; let oiRaf = 0; /* v10 OI: origin/insertion drawn + action */ let clipOn = false; let clipFrac = 0.5; let clipDir = 1; let clipAxis = 1; /* 0 sagittal x, 1 transverse y, 2 coronal z */ const layerOpacity = { skin: 0.15 }; /* Fariss 2026-12-29: skin transparent by default, never covers muscles */ const peeled = []; // v5.231 studio state // v5.162 exploded study amount 0..1 // owner rule: names only after tap; labels default OFF
     /* v5.410 Fariss: «المؤشر يغلط ويأشر في الفراغ» + «زر إضافة ملاحظات
        وتسميات للمجسم في أي نقطة أضغطها» + «الاسم والمؤشر مرنين (سحب)».
        Root cause of the empty-space pointer: the leader dot was anchored
@@ -809,8 +844,10 @@ async function render(root) {
     const labWrap = h('div', { class: 'an-labels' }); const labCv = h('canvas'); labWrap.append(labCv);
     const labPool = []; for (let i = 0; i < 1; i++) { const d = h('div', { class: 'an-lab', hidden: true, title: L('اسحب الاسم لأي موضع — ضغطتان لإرجاعه', 'Drag the name anywhere — double-tap to reset') }); /* v5.368 Fariss: zero names before tap; after tap exactly ONE label — never neighbours, never all bone parts */ d.addEventListener('click', () => { if (labDragSuppressClick) { labDragSuppressClick = false; return; } const idx = +d.dataset.i; if (idx >= 0) choose(idx, true); }); labWrap.append(d); labPool.push(d); }
     stage.append(cv, labWrap);
-    const listPanel = h('div', { class: 'an-list', hidden: true }); const card = h('div', { class: 'an-card', hidden: true }); const views = h('div', { class: 'an-views' });
-    stage.append(views); // v5.290: card/list live BELOW the stage in flow — nothing covers the model
+    const listPanel = h('div', { class: 'an-list', hidden: true }); const card = h('div', { class: 'an-card', hidden: true });
+    /* Fariss 2026-12-31: selection action card — in-flow dock directly under the stage (never floating over the model, Zolai stays the only floater). All existing selection actions live here in one scrollable row; the detail card below keeps explanation/text only. */
+    const selActions = h('section', { class: 'an-sel-actions', hidden: true, 'data-sel-actions': '1', role: 'group', 'aria-label': L('إجراءات التركيب المحدد', 'Selected structure actions') }); const views = h('div', { class: 'an-views' });
+    /* views handed to the Tools drawer via __anatomyControls — never over the model */
     const labBtn = h('button', { class: 'an-chip', type: 'button', 'aria-pressed': 'true', title: L('اسم الجزء الملموس فقط — لا أسماء قبل اللمس', 'Tapped part name only — no names before a tap'), onclick: (e) => { labelsOn = !labelsOn; e.currentTarget.setAttribute('aria-pressed', String(labelsOn)); dirty = true; } }, L('الأسماء', 'Labels'));
     /* v5.410 Fariss point notes: one clear button; press it, then press
        ANY point on the model surface — the note/label is pinned exactly
@@ -834,7 +871,7 @@ async function render(root) {
     const covBtn = h('button', { class: 'an-chip', type: 'button', 'aria-pressed': 'false', onclick: (e) => { covPanel.hidden = !covPanel.hidden; e.currentTarget.setAttribute('aria-pressed', String(!covPanel.hidden)); if (!covPanel.hidden) drawCoverage(); } }, L('عن البيانات والتغطية', 'About data & coverage'));
     let COVERAGE = null;
     const drawCoverage = async () => { covPanel.textContent = ''; const box = h('div', { class: 'an-cov' }); covPanel.append(box);
-      if (!COVERAGE) { try { const r = await fetch('./anatomy/coverage.json'); if (r.ok) { COVERAGE = await r.json(); try { const c = await caches.open(CACHE); await c.put('coverage.json', new Response(JSON.stringify(COVERAGE))); } catch (e) { /* ignore */ } } } catch (e) { /* offline */ } }
+      if (!COVERAGE) { try { const r = await fetch('./anatomy/coverage.json?v='+((document.querySelector('meta[name=apex-build]')||{}).content||'10')); if (r.ok) { COVERAGE = await r.json(); try { const c = await caches.open(CACHE); await c.put('coverage.json', new Response(JSON.stringify(COVERAGE))); } catch (e) { /* ignore */ } } } catch (e) { /* offline */ } }
       if (!COVERAGE) { try { const c = await caches.open(CACHE); const hit = await c.match('coverage.json'); if (hit) COVERAGE = await hit.json(); } catch (e) { /* ignore */ } }
       if (!COVERAGE) { box.append(h('p', null, L('تعذّر تحميل بيانات التغطية (تحتاج اتصالًا أول مرة).', 'Coverage data unavailable (needs a first connection).'))); return; }
       const ar = getLang() === 'ar';
@@ -876,7 +913,7 @@ async function render(root) {
       const members = new Set(regionMembers(regionId).map((x) => x.fj));
       for (const p of parts) { const m = regionMeta(p);
         p.visible = members.has(p.name) && !regionSysOff.has(regionCat({ system: m.system, type: m.type })) && !regionSideOff.has(m.side || 'midline') && !regionPartOff.has(p.name); }
-      if (sel >= 0 && !parts[sel].visible) { sel = -1; selBonePart = null; selAnchor = null; card.hidden = true; }
+      if (sel >= 0 && !parts[sel].visible) { sel = -1; selBonePart = null; selAnchor = null; card.hidden = true; selActions.hidden = true; }
       dimOthers = false; hlSet = null;
       allB = computeBounds();
       if (frameIt) goto({ yaw: cam.yaw, pitch: 0.12, dist: fitDist(), t: allB.c.slice() });
@@ -903,7 +940,7 @@ async function render(root) {
     function exitRegion() {
       regionId = null; regionSysOff.clear(); regionSideOff.clear(); regionPartOff.clear();
       if (preRegionVis) for (const p of parts) p.visible = preRegionVis.has(p.name) ? preRegionVis.get(p.name) : false; /* packs loaded for the region hide again on exit */
-      preRegionVis = null; dimOthers = false; hlSet = null; sel = -1; card.hidden = true;
+      preRegionVis = null; dimOthers = false; hlSet = null; sel = -1; card.hidden = true; selActions.hidden = true;
       allB = computeBounds(); goto({ yaw: cam.yaw, pitch: 0.12, dist: fitDist(), t: allB.c.slice() });
       drawList(); drawRegionPanel(); dirty = true;
     }
@@ -915,7 +952,7 @@ async function render(root) {
       const chips = h('div', { class: 'an-bar' });
       for (const R of REGIONS) { const n = regionMembers(R.id).length;
         chips.append(h('button', { class: 'an-chip', type: 'button', 'data-region': R.id, 'aria-pressed': String(regionId === R.id),
-          onclick: () => openRegion(R.id) }, R.n[1] + ' · ' + n)); }
+          onclick: () => openRegion(R.id) }, R.n[0] + ' · ' + n)); }
       if (regionId) chips.append(h('button', { class: 'an-chip', type: 'button', 'data-region-exit': '1', onclick: () => exitRegion() }, L('خروج من المنطقة', 'Exit region')));
       regionPanel.append(chips);
       regionPanel.append(h('div', { class: 'an-row muted small' },
@@ -925,7 +962,7 @@ async function render(root) {
       if (!regionId) return;
       const R = REGIONS.find((x) => x.id === regionId);
       const members = regionMembers(regionId);
-      regionPanel.append(h('div', { class: 'an-row small' }, h('b', null, R.n[1] + ' — ' + members.length + ' ' + L('مكوّنًا', 'components'))));
+      regionPanel.append(h('div', { class: 'an-row small' }, h('b', null, R.n[0] + ' — ' + members.length + ' ' + L('مكوّنًا', 'components'))));
       regionPanel.append(h('div', { class: 'an-row muted small', 'data-region-absent': '1' }, '⚠ ' + R.absent));
       const bySys = new Map();
       for (const x of members) { const c = regionCat(x); if (!bySys.has(c)) bySys.set(c, []); bySys.get(c).push(x); }
@@ -936,29 +973,34 @@ async function render(root) {
           (on ? '👁 ' : '🚫 ') + (REGION_CATS[sys] || sys) + ' · ' + list.length)); }
       regionPanel.append(sysBar2);
       const sideBar = h('div', { class: 'an-bar', role: 'group', 'aria-label': L('إظهار/إخفاء حسب الجهة', 'Show/hide by side') });
-      for (const [side, lbl] of [['right', 'Right'], ['left', 'Left'], ['midline', 'Midline']]) {
+      for (const [side, lbl] of [['right', 'يمين'], ['left', 'يسار'], ['midline', 'وسط']]) {
         const n = members.filter((x) => (x.side || 'midline') === side).length; if (!n) continue;
         const on = !regionSideOff.has(side);
         sideBar.append(h('button', { class: 'an-chip', type: 'button', 'data-region-side': side, 'aria-pressed': String(on),
           onclick: () => { on ? regionSideOff.add(side) : regionSideOff.delete(side); applyRegionVis(false); drawRegionPanel(); } },
           (on ? '👁 ' : '🚫 ') + lbl + ' · ' + n)); }
       regionPanel.append(sideBar);
-      const searchIn = h('input', { type: 'search', dir: 'ltr', placeholder: L('صفِّ المكونات…', 'Filter components…'), 'aria-label': L('تصفية مكونات المنطقة', 'Filter region components') });
+      const searchIn = h('input', { type: 'search', dir: 'auto', placeholder: L('صفِّ بالعربية أو الإنجليزية… مثال: عضلة، kidny', 'Filter in Arabic or English… e.g. muscle, kidny'), 'aria-label': L('تصفية مكونات المنطقة بالعربية أو الإنجليزية', 'Filter region components in Arabic or English') });
       searchIn.value = regionQuery;
       searchIn.addEventListener('input', () => { regionQuery = searchIn.value; drawRegionRows(); });
       regionPanel.append(h('div', { class: 'an-bar' }, searchIn));
       const rowsBox = h('div', { 'data-region-rows': '1' }); regionPanel.append(rowsBox);
       const drawRegionRows = () => { rowsBox.textContent = '';
-        const q2 = regionQuery.trim().toLowerCase();
-        const rows = members.filter((x) => !q2 || x.en.toLowerCase().includes(q2) || x.fj.toLowerCase() === q2);
+        const q2 = regionQuery.trim();
+        const S2 = window.ApexIdentitySearch;
+        const rows = !q2 ? members : members.map((x) => {
+          if (!x._rk) x._rk = S2 ? S2.weightedTokens(x.en, [x.ar || '', x.concept_ar || '', x.concept || '', x.type || '']) : [];
+          return { x, sc: S2 ? S2.scoreTokens(q2, x._rk) : (x.en.toLowerCase().includes(q2.toLowerCase()) ? 50 : -1) };
+        }).filter((r) => r.sc >= 0).sort((a, b) => b.sc - a.sc).map((r) => r.x);
         rowsBox.append(h('div', { class: 'an-row muted small', role: 'status' },
           L('يعرض ', 'Showing ') + Math.min(120, rows.length) + ' / ' + rows.length + L(' — صفِّ بالاسم للوصول لأي مكوّن', ' — filter by name to reach any component')));
-        for (const x of rows.slice(0, 120)) { const idx = parts.findIndex((p) => p.name === x.fj);
+        const partIdx = new Map(parts.map((p) => [p.name, p.i]));
+        for (const x of rows.slice(0, 120)) { const idx = partIdx.has(x.fj) ? partIdx.get(x.fj) : -1;
           const off = regionPartOff.has(x.fj) || regionSysOff.has(regionCat(x)) || regionSideOff.has(x.side || 'midline');
           const row = h('div', { class: 'an-row', 'data-region-part': x.fj },
             h('button', { type: 'button', class: 'grow', style: 'text-align:start;background:none;border:0;color:inherit;font:inherit;cursor:pointer',
               onclick: () => { if (idx >= 0) { if (regionPartOff.has(x.fj)) { regionPartOff.delete(x.fj); applyRegionVis(false); } choose(idx, true); } } },
-              x.en + (x.side ? ' · ' + x.side : '') + ' ',
+              (x.ar ? x.ar.replace(/\s*—.*$/, '') + ' · ' : '') + x.en + (x.side ? ' · ' + (x.side === 'right' ? 'يمين Right' : x.side === 'left' ? 'يسار Left' : x.side) : '') + ' ',
               h('span', { class: 'en' }, (REGION_CATS[regionCat(x)] || x.system) + (x.pack === 'lower-exact' ? ' · Z-Anatomy' : ' · BodyParts3D'))),
             h('button', { type: 'button', 'aria-label': L('إظهار/إخفاء المكوّن', 'Show/hide component'), 'aria-pressed': String(!off),
               onclick: () => { regionPartOff.has(x.fj) ? regionPartOff.delete(x.fj) : regionPartOff.add(x.fj); applyRegionVis(false); drawRegionRows(); } },
@@ -970,7 +1012,9 @@ async function render(root) {
     // v5.152: capture a high-res PNG from the live 3D model (current angle/
     // highlight; name burned in only if a part was tapped — tap-to-name rule).
     const snapshot3d = async () => {
-      dirty = true; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      /* preserveDrawingBuffer is off for phone smoothness: render one
+         frame synchronously in this task, then capture before composite */
+      try { frame(false); drawLabels(); } catch (e) { dirty = true; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }
       const W = 1600, H = Math.max(600, Math.round(1600 * (cv.height || 900) / Math.max(1, cv.width || 1200)));
       const out = document.createElement('canvas'); out.width = W; out.height = H + 64;
       const g = out.getContext('2d'); g.fillStyle = '#0B1120'; g.fillRect(0, 0, W, H + 64);
@@ -1017,7 +1061,7 @@ async function render(root) {
             h('button', { type: 'button', onclick: () => drawLesson(l) }, L('افتح الدرس ','Open lesson ') + l.id),
             h('button', { type: 'button', onclick: () => startGuidedLesson(l.id) }, L('🎓 درس موجّه ','🎓 Guided ') + l.id)));
           if (part) acts.append(h('button', { type: 'button', class: 'pri', onclick: () => startQuiz(part.i) }, L('اختبرني في اللقطة','Quiz me on this snap')));
-          acts.append(h('button', { type: 'button', onclick: () => { card.hidden = true; } }, L('إغلاق','Close')));
+          acts.append(h('button', { type: 'button', onclick: () => { card.hidden = true; selActions.hidden = true; } }, L('إغلاق','Close')));
           card.append(acts); dirty = true;
         } catch (e2) { /* snap already saved; context card is best-effort */ }
       } catch (err) { toast(L('تعذّرت اللقطة: ', 'Snapshot failed: ') + err.message, 'err'); }
@@ -1042,7 +1086,7 @@ async function render(root) {
     const loadLower = async () => {
       if (LOWER) return LOWER; if (lowerPromise) return lowerPromise;
       lowerPromise = (async () => {
-        try { const r = await fetch('./anatomy/lower-limb.json?v=10'); if (r.ok) { const t = await r.text(); LOWER = JSON.parse(t); try { const c = await caches.open(CACHE); await c.put('lower-limb.json', new Response(t)); } catch (e) {} return LOWER; } } catch (e) {}
+        try { const r = await fetch('./anatomy/lower-limb.json?v='+((document.querySelector('meta[name=apex-build]')||{}).content||'10')); if (r.ok) { const t = await r.text(); LOWER = JSON.parse(t); try { const c = await caches.open(CACHE); await c.put('lower-limb.json', new Response(t)); } catch (e) {} return LOWER; } } catch (e) {}
         try { const c = await caches.open(CACHE); const hit = await c.match('lower-limb.json'); if (hit) { LOWER = await hit.json(); return LOWER; } } catch (e) {}
         LOWER = { lessons: [], units: [], chapters: [], tables: [] }; return LOWER;
       })();
@@ -1317,7 +1361,7 @@ async function render(root) {
             (counts.proxy ? lt(' ⚠ بديل proxy = أقرب بنية محمّلة، ليس البنية نفسها.', ' ⚠ proxy = nearest loaded structure, not the structure itself.') : '')));
         const auditBox = h('div', { class: 'small muted', 'data-lower-audit': '1' }); // v5.231 deputy gate: auditable evidence in-app, metadata only
         const loadAudit = async (btn) => { btn.disabled = true; auditBox.textContent = lt('جارٍ تحميل تقرير المطابقة…', 'Loading matching report…');
-          try { const [pa, la] = await Promise.all([fetch('./anatomy/lower-page-audit.json?v=10').then((r) => r.json()), fetch('./anatomy/lower-audit.json?v=10').then((r) => r.json())]);
+          try { const [pa, la] = await Promise.all([fetch('./anatomy/lower-page-audit.json?v='+((document.querySelector('meta[name=apex-build]')||{}).content||'10')).then((r) => r.json()), fetch('./anatomy/lower-audit.json?v='+((document.querySelector('meta[name=apex-build]')||{}).content||'10')).then((r) => r.json())]);
             const row = pa.pages.find((x) => x.pdfPage === curSheetPage + offset);
             auditBox.textContent = lt('تقرير المطابقة: ', 'Matching report: ') + pa.summary.pdfPages + lt(' صفحة، مغطاة ', ' pages, covered ') + pa.summary.coveredPrintedPages.join('–') + lt('، بلا نص: ', ', no-text: ') + pa.summary.pagesWithoutText.join(',') + lt('، دروس فعلي ', ', lessons actual ') + la.summary.actual + '/' + la.summary.lessons + lt('، بديل ', ', proxy ') + la.summary.proxy + lt('، غائب ', ', absent ') + la.summary.absent + (row ? lt(' — هذه الصفحة: ', ' — this page: ') + row.chars + lt(' حرفًا، دروس ', ' chars, lessons ') + (row.lessons.join(', ') || '—') + ' · sha ' + row.textSha256 : '');
           } catch (e) { auditBox.textContent = lt('تعذّر تحميل تقرير المطابقة (يُحفظ أوفلاين بعد أول فتح متصل).', 'Matching report unavailable (cached offline after first online open).'); }
@@ -1393,7 +1437,7 @@ async function render(root) {
     const applyHighlight = (hits) => { const hitSet = new Set(hits);
       for (const part of parts) { if (hitSet.has(part)) part.visible = true;
         else if (String(part.layer || '').startsWith('pack:')) part.visible = false; } // loaded pack layers hidden except highlighted
-      hlSet = new Set(hits.map((part) => part.i)); dirty = true; sel = -1; card.hidden = true; // no choose(): name only after student tap
+      hlSet = new Set(hits.map((part) => part.i)); dirty = true; sel = -1; card.hidden = true; selActions.hidden = true; // no choose(): name only after student tap
     };
     const highlightLesson3d = (lesson, opts = {}) => {
       if (typeof opts === 'boolean') opts = { silent: opts };
@@ -1895,16 +1939,16 @@ async function render(root) {
     ].forEach(([face, letter, ar, en, yaw, pitch]) => cube.append(h('button',
       { type: 'button', class: 'an-cube-face', 'data-face': face, title: L(ar, en), 'aria-label': L('عرض ' + ar, en + ' view'),
         onclick: () => goto({ yaw, pitch, dist: sel >= 0 ? Math.max(0.35, parts[sel].radius * 4.2) : fitDist(), t: sel >= 0 ? centerOf(parts[sel]) : allB.c.slice() }) }, letter)));
-    cubeWrap.append(cube, compass); stage.append(cubeWrap);
+    cubeWrap.append(cube, compass); /* cube handed to Tools drawer, not floated over stage */
     const loadPill = h('div', { class: 'an-load-pill', role: 'status', 'aria-live': 'polite', hidden: true }); stage.append(loadPill);
     let loadPillTimer = 0;
     const setLoadStatus = (msg, ms = 0) => { clearTimeout(loadPillTimer);
       if (!msg) { loadPill.hidden = true; return; }
       loadPill.textContent = msg; loadPill.hidden = false;
       if (ms) loadPillTimer = setTimeout(() => { loadPill.hidden = true; }, ms); };
-    const opVal = h('span', { class: 'small muted' }, '100%'); const opSlider = h('input', { type: 'range', min: '5', max: '100', step: '5' /* v5.236 fine transparency */, value: '100', 'aria-label': L('شفافية الطبقة الحالية','Current layer opacity'), oninput: (e) => { layerOpacity[curSys] = Number(e.currentTarget.value) / 100; opVal.textContent = e.currentTarget.value + '%'; dirty = true; } });
+    const opVal = h('span', { class: 'small muted' }, '100%'); const opSlider = h('input', { type: 'range', min: '5', max: '100', step: '5' /* v5.236 fine transparency */, value: '100', 'aria-label': L('شفافية الطبقة الحالية','Current layer opacity'), oninput: (e) => { layerOpacity[curSys] = Math.min(curSys === 'skin' ? 0.3 : 1, Number(e.currentTarget.value) / 100); /* skin never opaque, even via slider */ opVal.textContent = e.currentTarget.value + '%'; dirty = true; } });
     const clipSlider = h('input', { type: 'range', min: '0', max: '100', value: '50', 'aria-label': L('مستوى المقطع','Section level'), oninput: (e) => { clipFrac = Number(e.currentTarget.value) / 100; clipOn = true; dirty = true; } });
-    const studioBar = h('div', { class: 'an-oldtools', 'data-anatomy-studio': '1', 'aria-label': L('أدوات التشريح','Anatomy tools') }, /* v5.307: old studio title/entry removed — single tray entry, controls kept in Tools drawer */
+    const studioBar = h('div', { class: 'an-tools-controls', 'aria-label': L('أدوات التشريح','Anatomy tools') }, /* detached control set; studio files each control into the visible Tools drawer and deletes this container */
       h('label', null, L('شفافية','Opacity'), opSlider, opVal),
       h('button', { class: 'an-chip', type: 'button', onclick: () => { const keys = Object.keys(layerOn).filter((k) => layerOn[k] && k !== curSys && !k.startsWith('pack:')); const k = keys[keys.length - 1]; if (!k) { toast(L('لا طبقة مضافة لإزالتها — أضف نظامًا من الطبقات أولًا','No added layer to peel — add a system layer first'),'err'); return; } peeled.push(k); layerOn[k] = false; parts.forEach((x) => { if (x.layer === k) x.visible = false; }); drawList(); dirty = true; toast(L('أُزيلت طبقة: ','Peeled layer: ') + k, 'ok'); } }, L('أزل طبقة','Peel layer')),
       h('button', { class: 'an-chip', type: 'button', onclick: () => { const k = peeled.pop(); if (!k) { parts.forEach((x) => { x.visible = true; }); } else { layerOn[k] = true; parts.forEach((x) => { if (x.layer === k) x.visible = true; }); } dimOthers = false; drawList(); dirty = true; } }, L('استعد الطبقات','Restore layers')),
@@ -1916,7 +1960,7 @@ async function render(root) {
       h('button', { class: 'an-chip', type: 'button', onclick: () => startTypeGame() }, L('⌨️ اكتب الاسم','⌨️ Type the name')),
       h('button', { class: 'an-chip', type: 'button', onclick: () => startGuidedLesson() }, L('🎓 درس موجّه','🎓 Guided lesson')),
       h('button', { class: 'an-chip', type: 'button', onclick: () => startCaseGame() }, L('🩺 حالة مريض','🩺 Patient case')),
-      h('button', { class: 'an-chip', type: 'button', onclick: () => startMuscleMotion() }, L('💪 عضلات أثناء العمل','💪 Muscles in motion')),
+      h('button', { class: 'an-chip', type: 'button', onclick: () => openHbdStudio() }, L('الحركة المتناسقة','Coordinated movement')),
       h('button', { class: 'an-chip', type: 'button', onclick: () => startLabApps() }, L('🧪 مختبر طبي','🧪 Medical lab')),
       h('button', { class: 'an-chip', type: 'button', onclick: () => startBuildOwn() }, L('🛠 اصنع تطبيقك','🛠 Build your own')),
       h('button', { class: 'an-chip', type: 'button', onclick: () => startReadyExam() }, L('📝 امتحانات جاهزة','📝 Ready exams')),
@@ -1928,23 +1972,23 @@ async function render(root) {
     // controls the page; otherwise a direct scan uses the embedded list
     // below (generated from the same PRECACHE anatomy group). No
     // "complete" claim is shown before 40/40 hash-verified on this device.
-    const ANAT_PACKS = [{"u":"./anatomy/names.json","h":"cd758553c5094bf7fc61fe8cd8c68b1c39731f21b195ea4796381196f90dfa0f","s":3858301},{"u":"./anatomy/coverage.json","h":"7b0d3337c5e82227fe106a49e69ea63cc31d12615672014701d7ede74439f91f","s":10294},{"u":"./anatomy/manifest.json","h":"234dcbdbba99ba8eefb42e5ec12024f35b58f86c31cdb073d62a7fb43329f87f","s":11272},{"u":"./anatomy/lower-limb.json","h":"4ccb86430810fd17a68c4019379a66d3415eaefd97e7410c5dc5d78680aff14c","s":1337402},{"u":"./anatomy/lower-audit.json","h":"e4d10144643b18e24c32fca53d02245a123f42a1199f9773f0d180ea337f42f6","s":74526},{"u":"./anatomy/lower-page-audit.json","h":"8c056dfef4a1eedb3c1017f996136009a4064cb2beeef29f2ccd9770c953df94","s":29586},{"u":"./anatomy/skeleton-skull-lod1.glb","h":"4b7110bd6e6b6e06a9b90bba1fd407a9d2ee6aeb4a3e5182ed0ea66e4fadea06","s":221348},{"u":"./anatomy/skeleton-spine-lod1.glb","h":"61d998c389b064611a03252a8f84bba424b6151836483b56de4b2efbdfde4da2","s":145480},{"u":"./anatomy/skeleton-thorax-lod1.glb","h":"ed893530c33e5edac182d448687fe9745a8c808316bbf235985cb4f654051428","s":75188},{"u":"./anatomy/skeleton-upper-lod1.glb","h":"ccd2fb660beaa502c90bf7e98e4b3cf724ed2bf615357354228779041b9107a2","s":97336},{"u":"./anatomy/skeleton-lower-lod1.glb","h":"78dcc19fa1cf34554f7b6ccb05d427bedfc76cdb0911d8f50cedcb2ec79faedb","s":152772},{"u":"./anatomy/lower-exact-lod1.glb","h":"b795a006eb732e8597fdde5a61e2bf96b01e870737047db097632b12f093708a","s":683556},{"u":"./anatomy/muscles-leg-lod1.glb","h":"b2b680323beb7575cdc6753a0617279def4118f5e7eae29192ba995b47c22155","s":320352},{"u":"./anatomy/cardio-vessels-lod1.glb","h":"bdf4150bbd364f333086b574839e3af3bafaab424af9709db550bb65d0d46185","s":771448},{"u":"./anatomy/joints-lod1.glb","h":"31dcc752e68a7729668f41359816239dff45d55a808f0e6a488980443df1cbf3","s":187488},{"u":"./anatomy/nervous-lod1.glb","h":"52b5954845f5bc8bc2afdfa00ba8d5df23ac710e5ba49c3d64b93c7f3f963369","s":375204},{"u":"./anatomy/lymphatic-lod1.glb","h":"af03dc873fd20c684b9e533e781d47d43761ccac2603b1e83115af09888256b3","s":13652},{"u":"./anatomy/skin-lod1.glb","h":"0576e895671d1290c6618392b95515792fd1b1f847dce0e6e179a0eb0d1fe7ba","s":79120},{"u":"./anatomy/cardio-heart-lod1.glb","h":"6b76a53158ecec519bec53da2275e137f5cd779b87122d358949ac1e4350ee3b","s":112348},{"u":"./anatomy/respiratory-lod1.glb","h":"daed1329d48a0a7b0d815010ec82815fc64b18fbc51f19fed99c71fb2e2acded","s":396584},{"u":"./anatomy/urinary-lod1.glb","h":"c492da449bcf517f11957466028a18a512f7826390557b9eace15bde4b22f47f","s":64592},{"u":"./anatomy/digestive-lod1.glb","h":"cc91445e2d163a0070d472909baf3a7a0be4be35c29f1bd6ae1838649916fbee","s":282188},{"u":"./anatomy/muscles-arm-lod1.glb","h":"872153f02ed5a5a45e230c839a09b9d7d25256399e0c23e0742857d8f9e22c92","s":199460},{"u":"./anatomy/skeleton-skull.glb","h":"ac3a6a2cb224b24c82d1b9e0bf78cebed769ded710e871629792e6bd77b5be63","s":486456},{"u":"./anatomy/skeleton-spine.glb","h":"e13e40ef266b5a45cab646e652767156d856660c3cbbd225dae4969f96711c62","s":290472},{"u":"./anatomy/skeleton-thorax.glb","h":"414d65b95629325d69c63f9a39658e3a2d1b898afb9df2f867b471276aa2084c","s":153332},{"u":"./anatomy/skeleton-upper.glb","h":"c5eb041af48739f4975b476c61fa831c61a0beeb83bdf3d6c60ad5ee7f0cfad6","s":211256},{"u":"./anatomy/skeleton-lower.glb","h":"8f5a3a081e87c4f5b939d3b4aae880d9582fd5dafd17284adf4f843864b3e158","s":269372},{"u":"./anatomy/lower-exact.glb","h":"05ee4d62d7f247e43b6267ed47018851238716e8bea2b53d25c660358c1740c6","s":784272},{"u":"./anatomy/muscles-leg.glb","h":"081f4edd7824ee2038f9dfbaf7b7b7e1b3d71d99ca89b6f43614ba3a789ba1a7","s":613976},{"u":"./anatomy/cardio-vessels.glb","h":"f44517d1ad1a50240eac24964c79f886a3033635f9e0fc38a933557377a31a4f","s":1123596},{"u":"./anatomy/joints.glb","h":"f1483b7a83ba1ad143ad7631894e3b6878c3efa6ad52e587b55e48d8a4424dd8","s":252608},{"u":"./anatomy/nervous.glb","h":"1c164a7fe34588d8b95160612778e5f376b9325bc1c8a9c6001b58fba8004243","s":788644},{"u":"./anatomy/lymphatic.glb","h":"af03dc873fd20c684b9e533e781d47d43761ccac2603b1e83115af09888256b3","s":13652},{"u":"./anatomy/skin.glb","h":"9ece7b0639ccc65c11500ee9ab617d98bdbc7aa0d36f37c01b3cc939c58b9224","s":194552},{"u":"./anatomy/cardio-heart.glb","h":"8f84e34ca1188f68d3a22bef9fc19af65c4608ef198b50c8b4f7753ecda94057","s":240352},{"u":"./anatomy/respiratory.glb","h":"9c4eb97307e082106985f206b88aa97e53fa3c06acf3fbac5110ad7b5cd2786a","s":683284},{"u":"./anatomy/urinary.glb","h":"c492da449bcf517f11957466028a18a512f7826390557b9eace15bde4b22f47f","s":64592},{"u":"./anatomy/digestive.glb","h":"ed77aa8851f93e3ea6650c69149e57fa1ebdeb9c39b4ad5d8f843fb054385f59","s":526412},{"u":"./anatomy/muscles-arm.glb","h":"0c2590ee42c6fab8ac7c1acc57d56118d037bb947c76776f6bf159e7991a2536","s":292604},{"u":"./anatomy/endocrine-lod1.glb","h":"d5311a035caae7f62994a5d3ed22dd0a5dbd4d0a80de2f721f605f95c68d153e","s":84860},{"u":"./anatomy/endocrine.glb","h":"a0bd4056afd1fa70e8cc71ab368ca1fd101875dbed2d9cbf45490434a287887d","s":141804},{"u":"./anatomy/muscles-head-lod1.glb","h":"c0cf8d17a19213e56211a56367fa021c68f8bab73697635ccee8c0ceb3cfe8ec","s":160580},{"u":"./anatomy/muscles-head.glb","h":"dc4251aa37310bb0fc1b5645a7f566c8594a826b582d35db5ec278985fcdbcf7","s":321176},{"u":"./anatomy/muscles-trunk-lod1.glb","h":"46beb6e9da756c1c5f74b306915359d73431f3e1751347b8c14413bea4024b8a","s":398280},{"u":"./anatomy/muscles-trunk.glb","h":"ca3ddf094b6d8795ddb6d6a203e492df355f8064ff1f58ce4159275a57864240","s":577044},{"u":"./anatomy/sensory-lod1.glb","h":"539d919c454c248c4a9544d37019e1839333dc18f00328612a7b91ae90a038d3","s":183552},{"u":"./anatomy/sensory.glb","h":"524a7eda49a2721b292a4604f29867a800a018e2ceb3061d538b54abf96c1aa2","s":358680}];
-    const anOffTxt = h('span', { class: 'small', 'data-apex-anatomy-offline': '1', role: 'status' }, L('اكتمال التشريح أوفلاين: …/48', 'Anatomy offline completeness: …/48'));
+    const ANAT_PACKS = [{"u":"./anatomy/cardio-heart-lod1.glb","h":"57b6eb0005154384873bf02359a5177a7644d7237cee3def3707cbfe35807e09","s":95308},{"u":"./anatomy/cardio-vessels-lod1.glb","h":"6f1eaf1c75cabc3a1a8f4a55d9a0332a0f0ff04d686bc5ee19147e2334dd663d","s":2169860},{"u":"./anatomy/concepts.json","h":"c7f929bb2093d094a5196420f8cc23247918a6b9281786daee92f561554ee31c","s":692203},{"u":"./anatomy/digestive-lod1.glb","h":"7ecf0c81701fb72a0b35cab4d1695eeac65ce023449185eada0e65e18f4ec39e","s":387940},{"u":"./anatomy/endocrine-lod1.glb","h":"e12e3903daa98fac1c23a4c8a5378b04b27f4c42be5690a0385ef7afc44bd10c","s":19820},{"u":"./anatomy/joints-lod1.glb","h":"41dea799d9298c80be05263702d0deecd60927034b0c0a5d0460891108900d7e","s":1317016},{"u":"./anatomy/lower-exact-lod1.glb","h":"b795a006eb732e8597fdde5a61e2bf96b01e870737047db097632b12f093708a","s":683556},{"u":"./anatomy/lower-limb.json","h":"4ccb86430810fd17a68c4019379a66d3415eaefd97e7410c5dc5d78680aff14c","s":1337402},{"u":"./anatomy/lymphatic-lod1.glb","h":"7fe0bdc7222499b55d61425b966f970dd4bc1193f9739129f5c42b93bbf364c1","s":660852},{"u":"./anatomy/manifest.json","h":"9032a282e73641f9773171fbfb91e3addbf9332ddc4ac900abd032a72266f19f","s":10447},{"u":"./anatomy/muscles-arm-lod1.glb","h":"8cab00bb1ef17b5e276bf6b43d72a46e4ba8f87d44c05efa6819e6dc8950cbf3","s":497956},{"u":"./anatomy/muscles-head-lod1.glb","h":"f7e86b3ac0015b6ffc7f9e33045f732a5b6d56be3abc5ce7869d0ed2ac25a7fa","s":549340},{"u":"./anatomy/muscles-leg-lod1.glb","h":"e487f6581797fc95009584e3892ec87faec4d6d4070bb0b64092577bdb8180ce","s":819908},{"u":"./anatomy/muscles-trunk-lod1.glb","h":"4a57534d80b02369fb9672cdf6c13a588e6dcf6a4c4135e1c9c61f5c4ffef374","s":1166512},{"u":"./anatomy/names.json","h":"845c56bb90a89d1b91a3b22c73626b668b7ac2a7e55871b7bf96f95f8a41cb76","s":892550},{"u":"./anatomy/nervous-lod1.glb","h":"27a05188c9c51b99e22ad458d38bc735d81135784a0b24a67bbc967c0cb2f30b","s":2514908},{"u":"./anatomy/respiratory-lod1.glb","h":"a6b710625a50230c9fd1a273a4e66855024dc80584fcca9fc8f38c0657633bfa","s":204264},{"u":"./anatomy/sensory-lod1.glb","h":"539d919c454c248c4a9544d37019e1839333dc18f00328612a7b91ae90a038d3","s":183552},{"u":"./anatomy/skeleton-lower-lod1.glb","h":"dd3c5caf9f956170290bd0f6c639a7a22879b835ee22e5911bf44aa8a1957195","s":218312},{"u":"./anatomy/skeleton-skull-lod1.glb","h":"9bb29e73626770f48dace64a69e2fc9bed2e689aa778d6d0ed2e94786eb22dde","s":291096},{"u":"./anatomy/skeleton-spine-lod1.glb","h":"29dca219f7c4c86fcac4c9bbc2c451c120b53483c48cf03fb829f8a7927a3585","s":135160},{"u":"./anatomy/skeleton-thorax-lod1.glb","h":"321751842c501909fdca3b70781516a005af3efe8acec77d5e90fd3b3e04bfd7","s":537964},{"u":"./anatomy/skeleton-upper-lod1.glb","h":"08a4f58d11ab27de437e8c5908779ce4f9b8679e63faffc8560732d66e53d237","s":292252},{"u":"./anatomy/skin-lod1.glb","h":"524be729ad102d612b54113debf42ac4e902ac3ac2fa1d7782482d44de7e8083","s":687768},{"u":"./anatomy/urinary-lod1.glb","h":"22980d9a946fbd17ae9cc05c64ade257b3ee7f405e2ae98ad6092d5f7b21e24f","s":53280},{"u":"./anatomy/coverage.json","h":"b66d8761dea15a3328f98301219fcfabbf338642c398f0a6cb408e9b11f49a2a","s":4412}];
+    const anOffTxt = h('span', { class: 'small', 'data-apex-anatomy-offline': '1', role: 'status' }, L('اكتمال التشريح أوفلاين: …/26', 'Anatomy offline completeness: …/25'));
     const anOffBtn = h('button', { class: 'an-chip', type: 'button', 'data-apex-anatomy-download': '1' }, L('تنزيل الناقص', 'Download missing'));
     const anOffMiss = h('span', { class: 'small muted', 'data-apex-anatomy-missing': '1', dir: 'auto' }, '');
-    const anOffBar = h('div', { class: 'an-oldtools', 'data-anatomy-offline-bar': '1' }, h('b', { class: 'small' }, L('📦 حزم التشريح', '📦 Anatomy packs')), anOffTxt, anOffBtn, anOffMiss);
+    const anOffBar = h('div', { class: 'an-tools-controls', 'data-anatomy-offline-bar': '1' }, h('b', { class: 'small' }, L('📦 حزم التشريح', '📦 Anatomy packs')), anOffTxt, anOffBtn, anOffMiss);
     const anSha = async (buf) => { const d = await crypto.subtle.digest('SHA-256', buf); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join(''); };
     const anSwCall = (type, timeoutMs) => new Promise((resolve) => { const ctrl = navigator.serviceWorker && navigator.serviceWorker.controller; if (!ctrl) return resolve(null); const ch = new MessageChannel(); const to = setTimeout(() => resolve(null), timeoutMs || 3000); ch.port1.onmessage = (e) => { clearTimeout(to); resolve(e.data || null); }; try { ctrl.postMessage({ type }, [ch.port2]); } catch (e) { clearTimeout(to); resolve(null); } });
-    const anScanDirect = async () => { const cache = await caches.open('apex-anatomy-bp3d-v2'); const missing = []; let present = 0; for (const e of ANAT_PACKS) { const key = e.u.split('/').pop(); const hit = await cache.match(key, { ignoreSearch: true }); if (!hit) { missing.push({ u: e.u, reason: 'غير موجود' }); continue; } const tag = hit.headers.get('x-apex-sha256'); const ok = tag ? tag === e.h : (await anSha(await hit.clone().arrayBuffer())) === e.h; if (ok) present++; else missing.push({ u: e.u, reason: 'بصمة' }); } return { total: ANAT_PACKS.length, present, missing }; };
+    const anScanDirect = async () => { const cache = await caches.open('apex-anatomy-za-v1'); const missing = []; let present = 0; for (const e of ANAT_PACKS) { const key = e.u.split('/').pop(); const hit = await cache.match(key, { ignoreSearch: true }); if (!hit) { missing.push({ u: e.u, reason: 'غير موجود' }); continue; } const tag = hit.headers.get('x-apex-sha256'); const ok = tag ? tag === e.h : (await anSha(await hit.clone().arrayBuffer())) === e.h; if (ok) present++; else missing.push({ u: e.u, reason: 'بصمة' }); } return { total: ANAT_PACKS.length, present, missing }; };
     const anPaint = (st) => { if (!st || typeof st.present !== 'number') { anOffTxt.textContent = L('اكتمال التشريح أوفلاين: تعذّر الفحص', 'Anatomy offline completeness: check failed'); return; } anOffTxt.textContent = L('اكتمال التشريح أوفلاين: ', 'Anatomy offline completeness: ') + st.present + '/' + st.total; const miss = (st.missing || []).map((m) => { const f = (st.failed || []).find((x) => x.u === m.u); return f ? { u: m.u, reason: f.reason } : m; }); anOffMiss.textContent = miss.length ? miss.map((m) => m.u.split('/').pop() + ' (' + m.reason + ')').join(' · ') : (st.present === st.total ? L('كل الحزم موجودة ومتحقق من بصمتها على هذا الجهاز', 'All packs present and hash-verified on this device') : ''); };
-    const anRefresh = async () => { const st = (await anSwCall('apex-anatomy-status', 4000)) || (await anScanDirect().catch(() => null)); anPaint(st); return st; };
+    const anRefresh = async () => { let st = await anSwCall('apex-anatomy-status', 4000); if (!st || st.total !== ANAT_PACKS.length) st = await anScanDirect().catch(() => st); anPaint(st); return st; };
     anOffBtn.onclick = async () => {
       anOffBtn.disabled = true;
       anOffTxt.textContent = L('جارٍ تنزيل الناقص والتحقق بالبصمة…', 'Downloading missing packs and verifying hashes…');
       try {
         let st = await anSwCall('apex-anatomy-download', 180000);
-        if (!st) {
-          const cache = await caches.open('apex-anatomy-bp3d-v2');
+        if (!st || st.total !== ANAT_PACKS.length) {
+          const cache = await caches.open('apex-anatomy-za-v1');
           const before = await anScanDirect();
           const failed = [];
           for (const m of before.missing) {
@@ -1968,7 +2012,13 @@ async function render(root) {
     };
     window.__apexAnatomyOffline = { refresh: anRefresh, scan: anScanDirect, packs: ANAT_PACKS };
     // v5.220 restore toolbar/stage assembly lost in v5.215 (anatomy blank after load; lower-limb button unreachable).
-    wrap.append(h('div', { class: 'an-bar' }, search, lowerBtn, labBtn, pinBtn, isolateBtn, explodeCtl, layerBtn, snapBtn, dlBtn, covBtn, qBtn, h('button', { class: 'an-chip', type: 'button', 'aria-pressed': 'false', onclick: (e) => { listPanel.hidden = !listPanel.hidden; e.currentTarget.setAttribute('aria-pressed', String(!listPanel.hidden)); drawList(); } }, L('القائمة', 'List')), h('button', { class: 'an-chip', type: 'button', onclick: () => startQuiz() }, L('اختبرني', 'Quiz me'))), layerBar, h('div', { class: 'an-region-bar' }, regionBtn), regionPanel, studioBar, anOffBar, stage, card, listPanel, dlPanel, covPanel, h('div', { class: 'an-foot' }, ATTRIBUTION + ' · v5.254 · ', L('للدراسة التعليمية فقط، وليس للتشخيص. اضغط أي جزء لعرض اسمه.', 'For education only, not diagnosis. Tap a part to see its name.')));
+    const toolBar = h('div', { class: 'an-tools-controls' }, search, lowerBtn, labBtn, pinBtn, isolateBtn, explodeCtl, layerBtn, snapBtn, dlBtn, covBtn, qBtn, h('button', { class: 'an-chip', type: 'button', 'aria-pressed': 'false', onclick: (e) => { listPanel.hidden = !listPanel.hidden; e.currentTarget.setAttribute('aria-pressed', String(!listPanel.hidden)); drawList(); } }, L('القائمة', 'List')), h('button', { class: 'an-chip', type: 'button', onclick: () => startQuiz() }, L('اختبرني', 'Quiz me')));
+    const foot = h('div', { class: 'an-foot' }, ATTRIBUTION + ' · ', L('للدراسة التعليمية فقط، وليس للتشخيص. اضغط أي جزء لعرض اسمه.', 'For education only, not diagnosis. Tap a part to see its name.'));
+    /* Fariss 2026-12-29: NO legacy studio layer under the calm UI. Only
+       stage/card/panels mount in the wrap; every control is handed to the
+       visible drawers, which file it and delete its container. */
+    window.__anatomyControls = { tool: toolBar, layer: layerBar, studio: studioBar, offline: anOffBar, region: regionBtn, views, cube: cubeWrap, foot };
+    wrap.append(regionPanel, stage, selActions, card, listPanel, dlPanel, covPanel);
     setTimeout(() => { anRefresh().catch(() => {}); }, 300);
 
     loadLower().then(() => { try { const pend = JSON.parse(localStorage.getItem('apex.lower.open3dStruct') || 'null');
@@ -1979,11 +2029,19 @@ async function render(root) {
       const oid = localStorage.getItem('apex.lower.open3d'); if (oid && LOWER) { const lesson = lessonById(oid); const target = lesson && lesson.structures3d[0] && PACK_TARGET[lesson.structures3d[0].pack]; if (lesson && target && target[0] === curSys && target[1] === lastPk[curSys]) { localStorage.removeItem('apex.lower.open3d'); highlightLesson3d(lesson); } } } catch (e) {} });
 
     // ----- GL -----
-    const gl = cv.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true }) || cv.getContext('webgl', { antialias: true, preserveDrawingBuffer: true }) || cv.getContext('experimental-webgl');
+    const glAttrs = window.ApexAnatomyQuality ? window.ApexAnatomyQuality.contextAttrs(window.ApexAnatomyQuality.resolveProfile(quality)) : { antialias: quality !== 'low', preserveDrawingBuffer: false, powerPreference: quality === 'low' ? 'low-power' : 'default' };
+    const gl = cv.getContext('webgl2', glAttrs) || cv.getContext('webgl', glAttrs) || cv.getContext('experimental-webgl', glAttrs);
     if (!gl) { wrap.textContent = ''; wrap.append(h('div', { class: 'card' }, L('جهازك لا يدعم WebGL المطلوب للعارض.', 'This device does not support WebGL.'))); return; }
     const u32 = gl instanceof WebGL2RenderingContext || gl.getExtension('OES_element_index_uint');
-    const prog = (v, f) => { const mk = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error('anatomy shader', gl.getShaderInfoLog(o)); return o; }; const p = gl.createProgram(); p._sh = [mk(gl.VERTEX_SHADER, v), mk(gl.FRAGMENT_SHADER, f)]; gl.attachShader(p, p._sh[0]); gl.attachShader(p, p._sh[1]); gl.bindAttribLocation(p, 0, 'p'); gl.bindAttribLocation(p, 1, 'n'); gl.bindAttribLocation(p, 2, 'col'); gl.bindAttribLocation(p, 3, 'pid'); gl.bindAttribLocation(p, 4, 'st'); gl.bindAttribLocation(p, 5, 'off'); gl.bindAttribLocation(p, 6, 'mot'); gl.bindAttribLocation(p, 7, 'bone'); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error('anatomy link', gl.getProgramInfoLog(p)); return p; };
-    const P = prog(VS, FS), PI = prog(VS, FSID); const U = (p, n) => gl.getUniformLocation(p, n);
+    const prog = (v, f) => { const mk = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error('anatomy shader', gl.getShaderInfoLog(o)); return o; }; const p = gl.createProgram(); p._sh = [mk(gl.VERTEX_SHADER, v), mk(gl.FRAGMENT_SHADER, f)]; gl.attachShader(p, p._sh[0]); gl.attachShader(p, p._sh[1]); gl.bindAttribLocation(p, 0, 'p'); gl.bindAttribLocation(p, 1, 'n'); gl.bindAttribLocation(p, 2, 'col'); gl.bindAttribLocation(p, 3, 'pid'); gl.bindAttribLocation(p, 4, 'st'); gl.bindAttribLocation(p, 5, 'off'); gl.bindAttribLocation(p, 6, 'mot'); gl.bindAttribLocation(p, 7, 'bone'); gl.bindAttribLocation(p, 8, 'seg'); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error('anatomy link', gl.getProgramInfoLog(p)); return p; };
+    let P = prog(VS, FS), PI = prog(VS, FSID); const _uCache = new WeakMap(); const U = (p, n) => { let m = _uCache.get(p); if (!m) { m = new Map(); _uCache.set(p, m); } if (!m.has(n)) m.set(n, gl.getUniformLocation(p, n)); return m.get(n); }; /* perf: uniform locations cached, no per-frame lookup */
+    let contextLost = false, contextGuard = null;
+    if (window.ApexAnatomyQuality && window.ApexAnatomyQuality.attachContextGuard) {
+      contextGuard = window.ApexAnatomyQuality.attachContextGuard(cv, {
+        onLost: (info) => { contextLost = true; try { toast(info.message, 'err'); } catch (e) {} },
+        onRestored: (info) => { contextLost = false; P = prog(VS, FS); PI = prog(VS, FSID); batches = []; pickFbo = pickTex = pickDepth = null; pickW = pickH = 0; buildBatches(); dirty = true; try { toast(info.message, 'ok'); } catch (e) {} }
+      });
+    }
     const mkBuf = (t, data) => { const b = gl.createBuffer(); gl.bindBuffer(t, b); gl.bufferData(t, data, gl.STATIC_DRAW); return b; };
     let totalTris = 0;
     // Merged static batches: parts concatenated into chunked VBOs with per-vertex part id + state.
@@ -1995,36 +2053,15 @@ async function render(root) {
       if (/wall of atrium|cavity of atrium/.test(en)) return 0.5;
       if (/cusp of (aortic|pulmonary)|semilunar/.test(en)) return -2; if (/valve|leaflet|cusp/.test(en)) return -1;
       if (/vein of ventricle/.test(en)) return 0.15; return 0; };
-    const stateOf = (p) => { if (!p.visible) return 0; if (p.dim) return 2; if (heart.on && heartRole(p) === 0) return /aorta|vena cava|pulmonary (arter|vein)/i.test(p.en || '') ? 2 : 0; /* v5.240 great vessels ghost, clutter hidden, real heart opaque */ if (p.i === sel) return 3; if (dimOthers && labelsOn && !quiz && sel >= 0 && relSet.has(p.i)) return 4; /* v5.354 labelled neighbours stay solid+coloured, rest of body transparent ghost */ const dim = (dimOthers && sel >= 0 && p.i !== sel) || (hlSet && !hlSet.has(p.i)) || (quiz && quiz.target !== p.i && quiz.dim); if (dim) return 2; if (hlSet && hlSet.has(p.i)) return 4; if (quiz && quiz.target === p.i) return 5; if (p.i === hover) return 9; const op = layerOpacity[p.layer] == null ? 1 : layerOpacity[p.layer]; if (op <= 0.3) return 8; if (op <= 0.55) return 7; if (op < 0.95) return 6; return 1; }; // v5.231 per-layer opacity states
-    const refreshStates = () => { try { applyBoneColors(); } catch (e) {} for (const b of batches) { let changed = false; for (const seg of b.segs) { const st = stateOf(parts[seg.pi]); if (st !== seg.st) { seg.st = st; b.stateArr.fill(st, seg.v0, seg.v0 + seg.vc); changed = true; } } if (changed) { gl.bindBuffer(gl.ARRAY_BUFFER, b.sb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, b.stateArr); } } };
-    const applyMotionWeights = (mv, pivot, sideSign) => { motionSetup = { mv, pivot, sideSign };
-      { const same = parts.filter((x) => Math.sign(x.center[0]) === sideSign);
-        const names = (re) => [...new Set(same.filter((x) => re.test(x.en || '')).map((x) => x.en))];
-        window.__apexMotionRoles = { move: mv.id, side: sideSign, agonist: names(mv.agonist), synergist: names(mv.synergist), antagonist: names(mv.antagonist) }; } // v5.235 roster shown + tested
-      for (const b of batches) { let touched = false;
-        for (const seg of b.segs) { const p = parts[seg.pi]; if (!p || !p.items || !p.items[0]) continue;
-          const en = p.en || '';
-          const rawRole = mv.agonist.test(en) ? 1 : mv.antagonist.test(en) ? -1 : mv.synergist.test(en) ? 0.5 : 0;
-          const otherSide = Math.sign(p.center[0]) !== 0 && Math.sign(p.center[0]) !== sideSign; // v5.235 contralateral limb stays still
-          const role = otherSide ? 0 : rawRole;
-          const pos = p.items[0].pos; const y0 = p.bbox.a[1], y1 = Math.max(y0 + 1e-6, p.bbox.b[1]);
-          for (let v = 0; v < seg.vc; v++) { const y = pos[v * 3 + 1]; const o = (seg.v0 + v) * 4;
-            b.motArr[o] = otherSide ? 0 : __motionMath.smoothWeight(y, pivot[1], mv.band);
-            b.motArr[o + 1] = role;
-            const t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
-            b.motArr[o + 2] = role !== 0 ? Math.pow(Math.sin(Math.PI * t), 0.7) : 0;
-            b.motArr[o + 3] = 0; }
-          touched = true; }
-        if (touched) { gl.bindBuffer(gl.ARRAY_BUFFER, b.mb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, b.motArr); } }
-    };
-
+    const stateOf = (p) => { if (!p.visible) return 0; if (p.dim) return 2; if (heart.on && heartRole(p) === 0) return /aorta|vena cava|pulmonary (arter|vein)/i.test(p.en || '') ? 2 : 0; /* v5.240 great vessels ghost, clutter hidden, real heart opaque */ if (p.i === sel) return 3; if (dimOthers && labelsOn && !quiz && sel >= 0 && relSet.has(p.i)) return 4; /* v5.354 labelled neighbours stay solid+coloured, rest of body transparent ghost */ if (p._shell && p.i !== hover && !(hlSet && hlSet.has(p.i))) return 8; /* Fariss 2026-12-29: fascia/skin shell transparent, never covers muscles; tapped part solid via sel state above */ const dim = (dimOthers && sel >= 0 && p.i !== sel) || (hlSet && !hlSet.has(p.i)) || (quiz && quiz.target !== p.i && quiz.dim); if (dim) return 2; if (hlSet && hlSet.has(p.i)) return 4; if (quiz && quiz.target === p.i) return 5; if (p.i === hover) return 9; const op = (layerOpacity[p.layer] == null ? 1 : layerOpacity[p.layer]); /* Fariss 2026-12-29: skin transparent even in skin system — never covers muscles */ if (op <= 0.3) return 8; if (op <= 0.55) return 7; if (op < 0.95) return 6; return 1; }; // v5.231 per-layer opacity states
+    const refreshStates = () => { try { applyBoneColors(); } catch (e) {} const ghostBatches = []; for (const b of batches) { let changed = false, hasGhost = false; for (const seg of b.segs) { const st = stateOf(parts[seg.pi]); if (st === 2 || (st >= 6 && st <= 8)) hasGhost = true; if (st !== seg.st) { seg.st = st; b.stateArr.fill(st, seg.v0, seg.v0 + seg.vc); changed = true; } } if (hasGhost) ghostBatches.push(b); if (changed) { gl.bindBuffer(gl.ARRAY_BUFFER, b.sb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, b.stateArr); } } return ghostBatches; }; /* perf: ghost list computed in the same pass */
     /* v5.240 — REAL human heart (BodyParts3D CC BY 4.0 cardio-heart pack):
        the licensed chamber/valve geometry itself contracts in the vertex
        shader (atrial then ventricular systole, apex twist, longitudinal
        shortening). No boxes, no schematic organ. Blood components are GL
        points travelling between the actual part centres inside the model. */
     const heartParts = () => parts.filter((p) => heartRole(p) !== 0);
-    const applyHeartWeights = () => { const hp = heartParts(); if (!hp.length) return false;
+    const applyHeartWeights = () => { motion.segOn = 0; const hp = heartParts(); if (!hp.length) return false;
       const a = [1e30,1e30,1e30], b = [-1e30,-1e30,-1e30];
       hp.forEach((p) => { for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p.bbox.a[k]); b[k] = Math.max(b[k], p.bbox.b[k]); } });
       heart.center = [(a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2]; heart.base = b[1];
@@ -2061,7 +2098,7 @@ async function render(root) {
       t: i / BLOOD_N, type: i % 20 < 14 ? 'rbc' : i % 20 < 16 ? 'wbc' : i % 20 < 19 ? 'plt' : 'plasma',
       off: [Math.sin(i*37.7)*0.012, Math.cos(i*23.3)*0.012, Math.sin(i*51.1)*0.012] }));
     let bloodProg = null, bloodBuf = null;
-    const drawBlood = (VP) => { if (!heart.on) return;
+    const drawBlood = (VP) => { if (!heart.on) return; gl.enable(gl.BLEND);
       if (!bloodProg) { bloodProg = prog(
         'precision mediump float;attribute vec3 p;attribute vec3 col;attribute float sz;uniform mat4 vp;varying vec3 vc;void main(){vc=col;vec4 mv=vp*vec4(p,1.0);gl_PointSize=clamp(sz*3.4/max(0.35,mv.w),2.0,13.0);gl_Position=mv;}',
         'precision mediump float;varying vec3 vc;void main(){vec2 d=gl_PointCoord-vec2(0.5);float r=length(d);if(r>0.5)discard;float a=smoothstep(0.5,0.18,r);gl_FragColor=vec4(vc,a*0.92);}');
@@ -2086,7 +2123,7 @@ async function render(root) {
       gl.enable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND);
       gl.drawArrays(gl.POINTS, 0, n); gl.depthMask(true); drawCalls++; };
     const startHeartPump = (opts = {}) => { if (!applyHeartWeights()) return { ok: false, reason: 'no-heart-parts' };
-      heart.on = 1; heart.skelOn = 0; sel = -1; dimOthers = false; hlSet = null; card.hidden = true; heart.playing = opts.playing === false ? 0 : 1;
+      heart.on = 1; heart.skelOn = 0; sel = -1; dimOthers = false; hlSet = null; card.hidden = true; selActions.hidden = true; heart.playing = opts.playing === false ? 0 : 1;
       if (opts.bpm) heart.bpm = Math.max(40, Math.min(140, Number(opts.bpm) || 72));
       if (opts.frame !== false) goto({ yaw: -0.35, pitch: 0.10, dist: 0.48, t: heart.center.slice() });
       dirty = true; return heartState(); };
@@ -2124,22 +2161,22 @@ async function render(root) {
       return true; };
     const skeletonState = () => ({ on: !!heart.skelOn, phase: heart.skelPhase, parts: heart.skelParts, realGeometry: true, boxes: false });
     const buildBatches = () => {
-      for (const b of batches) { gl.deleteBuffer(b.vb); gl.deleteBuffer(b.nb); gl.deleteBuffer(b.cb); gl.deleteBuffer(b.pb); gl.deleteBuffer(b.sb); gl.deleteBuffer(b.ob); if (b.mb) gl.deleteBuffer(b.mb); if (b.bb) gl.deleteBuffer(b.bb); gl.deleteBuffer(b.ib); }
+      for (const b of batches) { gl.deleteBuffer(b.vb); gl.deleteBuffer(b.nb); gl.deleteBuffer(b.cb); gl.deleteBuffer(b.pb); gl.deleteBuffer(b.sb); gl.deleteBuffer(b.ob); if (b.mb) gl.deleteBuffer(b.mb); if (b.bb) gl.deleteBuffer(b.bb); if (b.gb) gl.deleteBuffer(b.gb); gl.deleteBuffer(b.ib); }
       batches = []; totalTris = 0;
       const order = parts.map((p, i) => i).sort((a, b2) => (parts[a].center[1] - parts[b2].center[1]) || (parts[a].center[0] - parts[b2].center[0]) || (parts[a].center[2] - parts[b2].center[2]));
       let cur = null;
       const flush = () => { if (!cur) return; const pos = new Float32Array(cur.vc * 3), nrm = new Float32Array(cur.vc * 3), col = new Float32Array(cur.vc * 3), pid = new Float32Array(cur.vc), stA = new Float32Array(cur.vc), offA = new Float32Array(cur.vc * 3);
-        const motA = new Float32Array(cur.vc * 4); const boneA = new Float32Array(cur.vc); const idx = u32 ? new Uint32Array(cur.ic) : new Uint16Array(cur.ic); let vo = 0, io = 0; const segs = [];
+        const motA = new Float32Array(cur.vc * 4); const boneA = new Float32Array(cur.vc); const segA = new Float32Array(cur.vc * 4); const idx = u32 ? new Uint32Array(cur.ic) : new Uint16Array(cur.ic); let vo = 0, io = 0; const segs = [];
         for (const seg of cur.segs) { const p = parts[seg.pi]; const it = p.items[0]; if (!it) continue; const vc = it.pos.length / 3;
           pos.set(it.pos, vo * 3); nrm.set(it.nrm, vo * 3); { const d = [0, 1, 2].map((k) => p.center[k] - allB.c[k]); const len = Math.hypot(d[0], d[1], d[2]); const ga = seg.pi * 2.399963; const dir = len > 0.03 ? d.map((v) => v / len) : [Math.cos(ga) * 0.8, Math.sin(ga * 1.7) * 0.45, Math.sin(ga) * 0.8]; const dl = Math.hypot(dir[0], dir[1], dir[2]) || 1; const mag = Math.min(0.6, 0.1 + len * 0.45); p._off = dir.map((v) => v / dl * mag); } for (let v = 0; v < vc; v++) { col[(vo + v) * 3] = p.color[0]; col[(vo + v) * 3 + 1] = p.color[1]; col[(vo + v) * 3 + 2] = p.color[2]; pid[vo + v] = seg.pi + 1; stA[vo + v] = seg.st; boneA[vo + v] = p.bone ? 1 : 0; offA[(vo + v) * 3] = p._off[0]; offA[(vo + v) * 3 + 1] = p._off[1]; offA[(vo + v) * 3 + 2] = p._off[2]; }
           for (let k = 0; k < it.idx.length; k++) idx[io + k] = it.idx[k] + vo;
           segs.push({ pi: seg.pi, v0: vo, vc, st: seg.st, i0: io, ic: it.idx.length }); vo += vc; io += it.idx.length; }
         const a = [1e30, 1e30, 1e30], b2 = [-1e30, -1e30, -1e30]; for (const seg of segs) { const p = parts[seg.pi]; for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], p.bbox.a[k]); b2[k] = Math.max(b2[k], p.bbox.b[k]); } }
         const center = [(a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2, (a[2] + b2[2]) / 2]; const radius = Math.max(0.01, Math.hypot(b2[0] - a[0], b2[1] - a[1], b2[2] - a[2]) / 2);
-        batches.push({ colArr: col, posArr: pos, vb: mkBuf(gl.ARRAY_BUFFER, pos), nb: mkBuf(gl.ARRAY_BUFFER, nrm), cb: mkBuf(gl.ARRAY_BUFFER, col), pb: mkBuf(gl.ARRAY_BUFFER, pid), sb: mkBuf(gl.ARRAY_BUFFER, stA), ob: mkBuf(gl.ARRAY_BUFFER, offA), mb: mkBuf(gl.ARRAY_BUFFER, motA), bb: mkBuf(gl.ARRAY_BUFFER, boneA), motArr: motA, stateArr: stA, ib: mkBuf(gl.ELEMENT_ARRAY_BUFFER, idx), n: idx.length, t: u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, segs, center, radius, maxOff: Math.max(0, ...segs.map((sg) => Math.hypot(...(parts[sg.pi]._off || [0, 0, 0])))) });
+        batches.push({ colArr: col, posArr: pos, vb: mkBuf(gl.ARRAY_BUFFER, pos), nb: mkBuf(gl.ARRAY_BUFFER, nrm), cb: mkBuf(gl.ARRAY_BUFFER, col), pb: mkBuf(gl.ARRAY_BUFFER, pid), sb: mkBuf(gl.ARRAY_BUFFER, stA), ob: mkBuf(gl.ARRAY_BUFFER, offA), mb: mkBuf(gl.ARRAY_BUFFER, motA), bb: mkBuf(gl.ARRAY_BUFFER, boneA), gb: mkBuf(gl.ARRAY_BUFFER, segA), motArr: motA, segArr: segA, stateArr: stA, ib: mkBuf(gl.ELEMENT_ARRAY_BUFFER, idx), n: idx.length, t: u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, segs, center, radius, maxOff: Math.max(0, ...segs.map((sg) => Math.hypot(...(parts[sg.pi]._off || [0, 0, 0])))) });
         totalTris += Math.floor(idx.length / 3); cur = null; };
       for (const pi of order) { const p = parts[pi]; if (!p.items || !p.items.length) continue; const vc = p.items[0].pos.length / 3; if (cur && cur.vc + vc > MAXV) flush(); if (!cur) cur = { vc: 0, ic: 0, segs: [] }; cur.segs.push({ pi, st: stateOf(p) }); cur.vc += vc; cur.ic += p.items[0].idx.length; }
-      coloredKey = ''; flush(); if (motionSetup && motion.on) applyMotionWeights(motionSetup.mv, motionSetup.pivot, motionSetup.sideSign); if (heart.on) applyHeartWeights(); };
+      coloredKey = ''; flush(); if (heart.on) applyHeartWeights(); };
     const buildDraw = () => {}; // legacy hook: geometry now lives in merged batches
     const reindex = () => { byName = new Map(); parts.forEach((p, i) => { p.i = i; if (!byName.has(p.name)) byName.set(p.name, []); byName.get(p.name).push(i); }); allB = computeBounds(); buildBatches(); };
     reindex();
@@ -2154,7 +2191,7 @@ async function render(root) {
       for (const [k, lp] of layerParts) { if (!layerOn[k]) continue; for (const x of lp) if (!seen.has(x.name)) { seen.add(x.name); next.push(x); } }
       parts = next; parts.sort((x, y) => x.name.localeCompare(y.name)); reindex();
       sel = selName ? parts.findIndex((x) => x.name === selName) : -1;
-      if (sel >= 0) showStudioCard(); else card.hidden = true;
+      if (motion.on) { /* motion card owns the panel; skeleton joining must not replace it */ } else if (sel >= 0) showStudioCard(); else card.hidden = true; selActions.hidden = true;
       hlSet = hlNames ? new Set(parts.filter((x) => hlNames.has(x.name)).map((x) => x.i)) : null;
       if (hlSet && !hlSet.size) hlSet = null;
       if (regionId) applyRegionVis(false); /* v5.414 region filter survives layer rebuilds */
@@ -2173,12 +2210,12 @@ async function render(root) {
       }
       if (!viewerAlive) return;
       rebuildParts(); // pack layers survive system-layer toggles (layerOn['pack:…'])
-      if (!lowerPanel.classList.contains('an-split-panel')) goto({ yaw: cam.yaw, pitch: cam.pitch, dist: fitDist(), t: allB.c.slice() });
+      if (!motion.on && !lowerPanel.classList.contains('an-split-panel')) goto({ yaw: cam.yaw, pitch: cam.pitch, dist: fitDist(), t: allB.c.slice() });
       dirty = true; };
     let MANIFEST = null;
     const drawDownloads = async () => { /* v5.236 honest downloads: stated size = bytes actually fetched (LOD1+full, lazy packs LOD1 only); 'downloaded' only when EVERY file is cached; partial shown as n/m; failures reported, never silent */
       dlPanel.textContent = ''; dlPanel.append(h('div', { class: 'an-row muted' }, L('تنزيل الأنظمة للعمل دون إنترنت — الحجم المعروض هو ما سيُستهلك فعلًا', 'Download systems for offline use — shown size is what will actually be used')));
-      if (!MANIFEST) { try { const r = await fetch('./anatomy/manifest.json'); if (r.ok) MANIFEST = await r.json(); } catch (e) { /* offline */ } }
+      if (!MANIFEST) { try { const r = await fetch('./anatomy/manifest.json?v='+((document.querySelector('meta[name=apex-build]')||{}).content||'10')); if (r.ok) MANIFEST = await r.json(); } catch (e) { /* offline */ } }
       let cache = null; try { cache = await caches.open(CACHE); } catch (e) { /* ignore */ }
       const bytesOf = (fn) => { const pk = MANIFEST && MANIFEST.packs.find((x) => x.file === fn); return pk ? (pk.bytes || 0) : 0; };
       const mb = (b) => b ? (b / 1048576).toFixed(2) + ' MB' : L('حجم غير معروف', 'size unknown');
@@ -2216,16 +2253,27 @@ async function render(root) {
 
     // ----- camera + adaptive resolution -----
     const cam = { yaw: 0, pitch: 0.12, dist: fitDist(), t: allB.c.slice() }; let anim = null; let dirty = true;
-    let dprMax = Math.min(QUALITY[quality].dpr, window.devicePixelRatio || 1); let dprScale = dprMax; let frameEma = 16; let slowFrames = 0; let dprCooldown = 0; let drawCalls = 0; let velYaw = 0, velPitch = 0, zoomTarget = 0; let dragging = false; let cvW = 0, cvH = 0; let compassKey = ''; // v5.373 model jitter state // v5.231 inertia state (declared before goto use)
+    let dprMax = Math.min(QUALITY[quality].dpr, window.devicePixelRatio || 1); let dprScale = Math.min(dprMax, innerWidth < 760 ? 1.25 : dprMax); /* Fariss weak phone: start light, adapt up only if fast */ let frameEma = 16; let slowFrames = 0; let dprCooldown = 0; let drawCalls = 0; let velYaw = 0, velPitch = 0, zoomTarget = 0; let dragging = false; let cvW = 0, cvH = 0; let compassKey = ''; // v5.373 model jitter state // v5.231 inertia state (declared before goto use)
     const eyeOf = () => { const y = cam.yaw + flip * Math.PI, cp = Math.cos(cam.pitch); return [cam.t[0] + cam.dist * Math.sin(y) * cp, cam.t[1] + cam.dist * Math.sin(cam.pitch), cam.t[2] + cam.dist * Math.cos(y) * cp]; };
-    const goto = (to, ms = 680) => { if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ms = 1; zoomTarget = 0; let dy = to.yaw - cam.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); anim = { from: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, t: cam.t.slice() }, to: { ...to, yaw: cam.yaw + dy }, t0: performance.now(), ms }; velYaw = velPitch = 0; dirty = true; }; // v5.231 cinematic fly-to: shortest arc, easeOutQuint in loop
+    const goto = (to, ms) => { if (ms == null) ms = Math.max(240, Math.min(420, 240 + Math.abs((to.dist || cam.dist) - cam.dist) * 160)); /* P2: fast transition, scaled by travel */ if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ms = 1; zoomTarget = 0; let dy = to.yaw - cam.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); anim = { from: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, t: cam.t.slice() }, to: { ...to, yaw: cam.yaw + dy }, t0: performance.now(), ms }; velYaw = velPitch = 0; dirty = true; }; // v5.231 cinematic fly-to: shortest arc, easeOutQuint in loop
     const PRE = { front: [0, 0.12], back: [Math.PI, 0.12], right: [Math.PI / 2, 0.12], left: [-Math.PI / 2, 0.12], top: [0, 1.45] };
     [['front', L('أمامي', 'Front')], ['back', L('خلفي', 'Back')], ['right', L('جانب', 'Side')], ['top', L('علوي', 'Top')]].forEach(([k, l]) => views.append(h('button', { type: 'button', onclick: () => goto({ yaw: PRE[k][0], pitch: PRE[k][1], dist: sel >= 0 ? Math.max(0.35, parts[sel].radius * 4.2) : fitDist(), t: sel >= 0 ? centerOf(parts[sel]) : allB.c.slice() }) }, l)));
-    views.append(h('button', { type: 'button', onclick: () => { flip = flip ? 0 : 1; dirty = true; } }, L('قلب الاتجاه', 'Flip')), h('button', { type: 'button', onclick: () => { parts.forEach((p) => { p.visible = true; }); dimOthers = false; sel = -1; quiz = null; hlSet = null; explode = 0; explodeTarget = 0; explodeSlider.value = '0'; card.hidden = true; goto({ yaw: 0, pitch: 0.12, dist: fitDist(), t: allB.c.slice() }); drawList(); dirty = true; } }, L('إعادة', 'Reset')));
+    views.append(h('button', { type: 'button', onclick: () => { flip = flip ? 0 : 1; dirty = true; } }, L('قلب الاتجاه', 'Flip')), h('button', { type: 'button', onclick: () => { parts.forEach((p) => { p.visible = true; }); dimOthers = false; sel = -1; quiz = null; hlSet = null; explode = 0; explodeTarget = 0; explodeSlider.value = '0'; card.hidden = true; selActions.hidden = true; goto({ yaw: 0, pitch: 0.12, dist: fitDist(), t: allB.c.slice() }); drawList(); dirty = true; } }, L('إعادة', 'Reset')));
 
     const effVisible = (p) => p.visible;
-    const resize = () => { if (!cvW || !cvH) { cvW = cv.clientWidth; cvH = cv.clientHeight; } const w = Math.max(1, Math.floor(cvW * dprScale)), hh = Math.max(1, Math.floor(cvH * dprScale)); if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; dirty = true; }
-      const lw = w, lh = hh;
+    let resizeSettle = 0;
+    const resize = () => { if (!cvW || !cvH) { cvW = cv.clientWidth; cvH = cv.clientHeight; } const w = Math.max(1, Math.floor(cvW * dprScale)), hh = Math.max(1, Math.floor(cvH * dprScale));
+      if (cv.width !== w || cv.height !== hh) {
+        /* perf root (Fariss buttons hang): opening a drawer shrinks the
+           stage; reallocating the canvas backing + label canvas on the
+           tap frame stalls the button. Keep the old backing (CSS scales
+           it, quality restored on settle) and resize once settled. */
+        clearTimeout(resizeSettle);
+        resizeSettle = setTimeout(() => { cv.width = w; cv.height = hh; labCv.width = w; labCv.height = hh; dirty = true; }, 180);
+        if (!cv.width || Math.abs(w - cv.width) / cv.width > 0.35) { cv.width = w; cv.height = hh; dirty = true; }
+        else return;
+      }
+      const lw = cv.width, lh = cv.height;
       if (labCv.width !== lw || labCv.height !== lh) { labCv.width = lw; labCv.height = lh; } };
     let lastVP = null;
     /* v5.403 Fariss: «تضليم الشاشة ثانيتين عند ضغط المجسم» — root cause:
@@ -2261,15 +2309,15 @@ async function render(root) {
         pickW = cv.width; pickH = cv.height; return true;
       } catch (e) { try { gl.bindFramebuffer(gl.FRAMEBUFFER, null); } catch (e2) {} pickFbo = null; pickW = pickH = 0; return false; } };
     const endPick = () => { pickRect = null; try { gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null); } catch (e) {} };
-    const frame = (idPass, pickGhost) => { drawCalls = 0; resize();
+    const frame = (idPass, pickGhost) => { if (contextLost) return; drawCalls = 0; resize();
       let offscreen = false;
       if (idPass) { offscreen = ensurePickTarget(); gl.bindFramebuffer(gl.FRAMEBUFFER, offscreen ? pickFbo : null);
         if (pickRect) { gl.enable(gl.SCISSOR_TEST); gl.scissor(pickRect[0], pickRect[1], pickRect[2], pickRect[3]); } }
       else gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, cv.width, cv.height); const e = eyeOf(); const V = lookAt(e, cam.t, [0, 1, 0]); const Pm = persp(0.8, cv.width / cv.height, 0.02, 20); const VP = mul(Float32Array.from(Pm), Float32Array.from(V)); lastVP = VP; const ld = (() => { const l = [e[0] - cam.t[0], e[1] - cam.t[1], e[2] - cam.t[2]]; const m = Math.hypot(...l) || 1; return l.map((v) => v / m); })();
-      gl.clearColor(0, 0, 0, idPass ? 1 : 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const prg = idPass ? PI : P; gl.useProgram(prg); gl.uniformMatrix4fv(U(prg, 'vp'), false, VP); gl.uniform1f(U(prg, 'explode'), explode); gl.uniform1f(U(prg, 'clipOn'), clipOn ? 1 : 0); gl.uniform1f(U(prg, 'clipY'), allB.a[clipAxis] + clipFrac * Math.max(0.001, allB.b[clipAxis] - allB.a[clipAxis])); gl.uniform1f(U(prg, 'clipDir'), clipDir); gl.uniform1f(U(prg, 'clipAxis'), clipAxis); gl.uniform1f(U(prg, 'motOn'), motion.on); gl.uniform1f(U(prg, 'motAngle'), motion.angle); gl.uniform1f(U(prg, 'motTwist'), motion.twist); gl.uniform1f(U(prg, 'motBulge'), motion.bulge); gl.uniform1f(U(prg, 'motAct'), motion.act); gl.uniform3fv(U(prg, 'motPivot'), motion.pivot); gl.uniform3fv(U(prg, 'motAxis'), motion.axis); gl.uniform1f(U(prg, 'heartOn'), heart.on); gl.uniform1f(U(prg, 'heartPhase'), heart.phase); gl.uniform3fv(U(prg, 'heartCenter'), heart.center); gl.uniform1f(U(prg, 'heartBase'), heart.base); gl.uniform1f(U(prg, 'skelOn'), heart.skelOn); gl.uniform1f(U(prg, 'skelPhase'), heart.skelPhase); gl.uniform3fv(U(prg, 'skelCenter'), heart.skelCenter); // v5.231 axial section + muscle motion
-      if (idPass) { gl.disable(gl.BLEND); gl.disable(gl.DITHER); gl.uniform1f(U(PI, 'pickGhost'), pickGhost ? 1 : 0); } else { gl.enable(gl.BLEND); gl.uniform3fv(U(P, 'ld'), ld); }
-      refreshStates();
+      gl.clearColor(0, 0, 0, idPass ? 1 : 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const prg = idPass ? PI : P; gl.useProgram(prg); gl.uniformMatrix4fv(U(prg, 'vp'), false, VP); gl.uniform1f(U(prg, 'explode'), explode); gl.uniform1f(U(prg, 'clipOn'), clipOn ? 1 : 0); gl.uniform1f(U(prg, 'clipY'), allB.a[clipAxis] + clipFrac * Math.max(0.001, allB.b[clipAxis] - allB.a[clipAxis])); gl.uniform1f(U(prg, 'clipDir'), clipDir); gl.uniform1f(U(prg, 'clipAxis'), clipAxis); gl.uniform1f(U(prg, 'motOn'), motion.on); gl.uniform1f(U(prg, 'motAngle'), motion.angle); gl.uniform1f(U(prg, 'motTwist'), motion.twist); gl.uniform1f(U(prg, 'motBulge'), motion.bulge); gl.uniform1f(U(prg, 'motAct'), motion.act); gl.uniform3fv(U(prg, 'motPivot'), motion.pivot); gl.uniform3fv(U(prg, 'motAxis'), motion.axis); gl.uniform3fv(U(prg, 'motTrans'), motion.trans || [0,0,0]); gl.uniform1f(U(prg, 'heartOn'), heart.on); gl.uniform1f(U(prg, 'heartPhase'), heart.phase); gl.uniform3fv(U(prg, 'heartCenter'), heart.center); gl.uniform1f(U(prg, 'heartBase'), heart.base); gl.uniform1f(U(prg, 'skelOn'), heart.skelOn); gl.uniform1f(U(prg, 'skelPhase'), heart.skelPhase); gl.uniform3fv(U(prg, 'skelCenter'), heart.skelCenter); gl.uniform1f(U(prg, 'segOn'), motion.segOn || 0); if (motion.segOn && motion.segQ) { gl.uniform4fv(U(prg, 'segQ[0]'), motion.segQ); gl.uniform3fv(U(prg, 'segT[0]'), motion.segT); } // v5.231 axial section + muscle motion
+      if (idPass) { gl.disable(gl.BLEND); gl.disable(gl.DITHER); gl.uniform1f(U(PI, 'pickGhost'), pickGhost ? 1 : 0); } else { gl.disable(gl.BLEND); gl.uniform3fv(U(P, 'ld'), ld); } /* perf+quality: opaque pass alpha=1, blend only in ghost pass below */
+      const ghostBatches = refreshStates();
       const inView = (p) => { const m = VP, c = p.center; const w = m[3] * c[0] + m[7] * c[1] + m[11] * c[2] + m[15]; if (w <= 0.01) return false;
         const x = (m[0] * c[0] + m[4] * c[1] + m[8] * c[2] + m[12]) / w, y = (m[1] * c[0] + m[5] * c[1] + m[9] * c[2] + m[13]) / w;
         const mg = 1.15 + ((p.radius + explode * (p.maxOff || 0)) * 2.2) / w; return x > -mg && x < mg && y > -mg && y < mg; }; // explode-aware margin
@@ -2281,19 +2329,20 @@ async function render(root) {
         gl.bindBuffer(gl.ARRAY_BUFFER, b.ob); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, b.mb); gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, b.bb); gl.enableVertexAttribArray(7); gl.vertexAttribPointer(7, 1, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.gb); gl.enableVertexAttribArray(8); gl.vertexAttribPointer(8, 4, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b.ib); gl.drawElements(gl.TRIANGLES, b.n, b.t, 0); drawCalls++; };
+      const bindBatch = (b) => { gl.bindBuffer(gl.ARRAY_BUFFER, b.vb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.nb); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.cb); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.pb); gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.sb); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.ob); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.mb); gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.bb); gl.enableVertexAttribArray(7); gl.vertexAttribPointer(7, 1, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.gb); gl.enableVertexAttribArray(8); gl.vertexAttribPointer(8, 4, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b.ib); };
       const visBatches = batches.filter((b) => inView(b));
-      if (idPass && pickRect) { /* v5.414 pick culling: the ID pass used to vertex-process the WHOLE scene (scissor only clips fragments) then drain the pipeline in readPixels — the tap stall/dim. Now only segments whose projected bounds can touch the finger rect are drawn. */
-        const bindBatch = (b) => { gl.bindBuffer(gl.ARRAY_BUFFER, b.vb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, b.nb); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, b.cb); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, b.pb); gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, b.sb); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, b.ob); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, b.mb); gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, b.bb); gl.enableVertexAttribArray(7); gl.vertexAttribPointer(7, 1, gl.FLOAT, false, 0, 0);
-          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b.ib); };
-        const px0 = pickRect[0], py0 = pickRect[1], px1 = px0 + pickRect[2], py1 = py0 + pickRect[3];
+      if (idPass && pickRect) { const px0 = pickRect[0], py0 = pickRect[1], px1 = px0 + pickRect[2], py1 = py0 + pickRect[3];
         for (const b of visBatches) { let bound = false;
           for (const seg of b.segs) { const p = parts[seg.pi]; if (!p || seg.ic == null) continue;
             const c = centerOf(p); const m = VP;
@@ -2306,8 +2355,14 @@ async function render(root) {
             gl.drawElements(gl.TRIANGLES, seg.ic, b.t, seg.i0 * (b.t === gl.UNSIGNED_INT ? 4 : 2)); drawCalls++; } } }
       else if (idPass) { for (const b of visBatches) drawBatch(b); }
       else { gl.uniform1f(U(P, 'ghostPass'), 0); for (const b of visBatches) drawBatch(b);
-        const needGhost=parts.some(p=>{const st=stateOf(p);return st===2||st===6||st===7||st===8;}); /* v5.414 ghost during fly-to too: skipping it while anim ran made the rest of the body vanish (screen dim) for the whole 680ms camera flight; still skips an empty ghost pass */
-        if(needGhost){gl.depthMask(false); gl.uniform1f(U(P, 'ghostPass'), 1); for (const b of visBatches) drawBatch(b); gl.depthMask(true);} drawBlood(VP); }
+        /* perf (Fariss: buttons hang): ghost pass draws ONLY ghost segments,
+           not the whole scene a second time — vertex cost was doubled. */
+        const gb = ghostBatches.filter((b) => visBatches.includes(b));
+        if (gb.length) { gl.enable(gl.BLEND); gl.depthMask(false); gl.uniform1f(U(P, 'ghostPass'), 1);
+          for (const b of gb) { bindBatch(b);
+            for (const seg of b.segs) { if (!(seg.st === 2 || (seg.st >= 6 && seg.st <= 8))) continue;
+              gl.drawElements(gl.TRIANGLES, seg.ic, b.t, seg.i0 * (b.t === gl.UNSIGNED_INT ? 4 : 2)); drawCalls++; } }
+          gl.depthMask(true); gl.disable(gl.BLEND); } drawBlood(VP); }
       return offscreen; }; // v5.403 id pass leaves the pick FBO bound for readPixels; caller must endPick()
 
     // ----- labels -----
@@ -2585,48 +2640,114 @@ async function render(root) {
       let best = null;
       for (const k of Object.keys(D)) { for (const n of names) {
         if (n === k || n.endsWith(' ' + k) || n.includes(k)) { if (!best || k.length > best.k.length) best = { k, d: D[k] }; } } }
+      /* Fariss 2026-12-29 External abdominal oblique: the part name
+         matched a duplicate key WITHOUT attachment fractions, so the
+         ep on the shorter synonym key never applied and the farthest-
+         vertex fallback put Origin medially on the chest. For every
+         muscle: inherit ep/group from a synonym key whose words are a
+         subset of the matched key (external oblique < external
+         abdominal oblique), longest such key wins. */
+      if (best && !best.d.ep) { const bw = new Set(best.k.split(' ')); let inh = null;
+        for (const k of Object.keys(D)) { if (k === best.k || !D[k].ep) continue;
+          if (k.split(' ').every((w) => bw.has(w)) && (!inh || k.length > inh.k.length)) inh = { k, d: D[k] }; }
+        if (inh) best = { k: best.k, d: Object.assign({}, best.d, { ep: inh.d.ep, group: best.d.group || inh.d.group }) }; }
       return best; };
     const oiEndpoints = (p) => { if (!p.items || !p.items[0]) return null;
-      const pos = p.items[0].pos, n = pos.length / 3, step = Math.max(1, Math.floor(n / 4000));
-      const far = (from) => { let bi = 0, bd = -1;
-        for (let v = 0; v < n; v += step) { const d = (pos[v*3]-from[0])**2 + (pos[v*3+1]-from[1])**2 + (pos[v*3+2]-from[2])**2;
-          if (d > bd) { bd = d; bi = v; } }
+      const pos = p.items[0].pos, idx = p.items[0].idx, n = pos.length / 3;
+      const oi = oiFor(p);
+      /* Fariss 2026-12-29 Rotatores: Origin at the shoulder, Insertion at
+         the pelvis. Grouped/segmental muscles (rotatores, multifidus,
+         interspinales, interossei, lumbricals, levatores) are ONE part
+         spanning the whole spine/hand — farthest-vertex endpoints are
+         the ends of the GROUP, not of one muscle. Endpoints are taken
+         inside the single connected component nearest the pressed
+         point (or a local window when the group is one merged sheet),
+         for every muscle, not only rotatores. */
+      const anchorPt = (selAnchor && selAnchor.name === p.name && selAnchor.point) ? selAnchor.point : p.center;
+      let verts = null;
+      const tall = p.bbox && (p.bbox.b[1] - p.bbox.a[1]) > 0.28;
+      if ((oi && oi.d.group) || tall) {
+        if (idx && n < 80000) { /* connected components via triangles */
+          const parent = new Int32Array(n); for (let i = 0; i < n; i++) parent[i] = i;
+          const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+          for (let t = 0; t + 2 < idx.length; t += 3) { const a = find(idx[t]), b = find(idx[t + 1]), c = find(idx[t + 2]);
+            if (a !== b) parent[a] = b; if (b !== c) parent[find(idx[t + 1])] = c; }
+          const comps = new Map();
+          for (let v = 0; v < n; v++) { const r = find(v); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(v); }
+          if (comps.size > 1) { let best = null, bd = 1e30;
+            for (const vs of comps.values()) { if (vs.length < 3) continue;
+              let cx = 0, cy = 0, cz = 0; for (const v of vs) { cx += pos[v*3]; cy += pos[v*3+1]; cz += pos[v*3+2]; }
+              cx /= vs.length; cy /= vs.length; cz /= vs.length;
+              const d = (cx-anchorPt[0])**2 + (cy-anchorPt[1])**2 + (cz-anchorPt[2])**2;
+              if (d < bd) { bd = d; best = vs; } }
+            if (best) verts = best; } }
+        if (!verts && oi && oi.d.group) { /* merged sheet: local segment window */
+          verts = [];
+          for (let v = 0; v < n; v++) if (Math.abs(pos[v*3+1] - anchorPt[1]) <= 0.07 &&
+            (Math.abs(pos[v*3]) <= 0.03 || Math.sign(pos[v*3]) === Math.sign(p.center[0] || anchorPt[0]))) verts.push(v);
+          if (verts.length < 6) verts = null; } }
+      const step = verts ? Math.max(1, Math.floor(verts.length / 4000)) : Math.max(1, Math.floor(n / 4000));
+      const each = (fn) => { if (verts) { for (let k = 0; k < verts.length; k += step) fn(verts[k]); }
+        else for (let v = 0; v < n; v += step) fn(v); };
+      /* Sheet muscles: ep fractions [medial->lateral, bottom->top,
+         back->front] anchor to nearest real vertex of the attachment
+         zone — inside the local component for grouped muscles. */
+      if (oi && oi.d.ep && p.bbox) {
+        let a = p.bbox.a.slice(), b = p.bbox.b.slice();
+        if (verts) { a = [1e30,1e30,1e30]; b = [-1e30,-1e30,-1e30];
+          each((v) => { for (let k = 0; k < 3; k++) { a[k] = Math.min(a[k], pos[v*3+k]); b[k] = Math.max(b[k], pos[v*3+k]); } }); }
+        /* Bilateral sheet in one part (bbox crosses midline): medial/
+           lateral and the vertex search follow the PRESSED side, never
+           a near-zero centre sign — for every sheet muscle. */
+        const sideS = Math.sign(anchorPt[0]) || Math.sign(p.center[0]) || 1;
+        const bilateral = a[0] < -0.01 && b[0] > 0.01;
+        if (bilateral) { if (sideS > 0) a[0] = Math.max(a[0], 0); else b[0] = Math.min(b[0], 0); }
+        const medialX = sideS >= 0 ? a[0] : b[0], lateralX = sideS >= 0 ? b[0] : a[0];
+        const near = (f) => { const tx = medialX + (lateralX - medialX) * f[0],
+            ty = a[1] + (b[1] - a[1]) * f[1], tz = a[2] + (b[2] - a[2]) * f[2];
+          let bi = -1, bd = 1e30;
+          each((v) => { if (bilateral && Math.sign(pos[v*3]) !== sideS && Math.abs(pos[v*3]) > 0.005) return;
+            const d = (pos[v*3]-tx)**2 + (pos[v*3+1]-ty)**2 + (pos[v*3+2]-tz)**2;
+            if (d < bd) { bd = d; bi = v; } });
+          return [pos[bi*3], pos[bi*3+1], pos[bi*3+2]]; };
+        return { origin: near(oi.d.ep.o), insertion: near(oi.d.ep.i) }; }
+      const far = (from) => { let bi = -1, bd = -1;
+        each((v) => { const d = (pos[v*3]-from[0])**2 + (pos[v*3+1]-from[1])**2 + (pos[v*3+2]-from[2])**2;
+          if (d > bd) { bd = d; bi = v; } });
         return [pos[bi*3], pos[bi*3+1], pos[bi*3+2]]; };
-      const a = far(p.center), b = far(a);
-      return a[1] >= b[1] ? { origin: a, insertion: b } : { origin: b, insertion: a }; };
+      const a = far(anchorPt), b = far(a);
+      const insHigh = !!(oi && /mastoid|occipital|mandible|clavicle|acromion|intertubercular|greater tubercle|lesser tubercle|humerus/i.test(oi.d.i || '')
+        && /sternum|spinous|iliac|rib|thoracolumbar|sacrum|vertebra|transverse process/i.test(oi.d.o || ''));
+      const hi = a[1] >= b[1] ? a : b, lo = a[1] >= b[1] ? b : a;
+      return insHigh ? { origin: lo, insertion: hi } : { origin: hi, insertion: lo }; };
     function drawOI(ctx, W, H) { if (!oiShow || quiz) return;
       const p = parts[oiShow.i]; if (!p || !effVisible(p)) return;
       const so = anchorScreen(oiShow.origin, p), si = anchorScreen(oiShow.insertion, p);
       if (!so || !si) return;
       ctx.save(); ctx.lineWidth = 2.2; ctx.setLineDash([6, 4]); ctx.strokeStyle = '#b45309';
       ctx.beginPath(); ctx.moveTo(so.x, so.y); ctx.lineTo(si.x, si.y); ctx.stroke(); ctx.setLineDash([]);
-      const dot = (s2, color, label) => { ctx.fillStyle = color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(s2.x, s2.y, 6, 0, 7); ctx.fill(); ctx.stroke();
-        ctx.font = 'bold 12px sans-serif'; const w = ctx.measureText(label).width + 12;
-        const lx = Math.max(4, Math.min(W - w - 4, s2.x - w / 2)), ly = Math.max(4, Math.min(H - 22, s2.y - 30));
-        ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx, ly, w, 19, 6) : ctx.rect(lx, ly, w, 19); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx + 6, ly + 10); };
-      dot(so, '#15803d', 'Origin · المنشأ'); dot(si, '#b91c1c', 'Insertion · المغرز');
+      /* Fariss 2026-12-29: O/I labels must not cover the muscle or each
+         other — boxes sit offset away from their point with a leader
+         line, on opposite sides of the O-I axis, de-overlapped. */
+      ctx.font = 'bold 11px sans-serif'; ctx.direction = 'ltr'; ctx.textAlign = 'left'; /* Fariss 2026-12-29: RTL canvas made fillText run left from the box edge — empty green/red strips covered the model, text outside */
+      const mkBox = (s2, other, label, away) => { const w = ctx.measureText(label).width + 12, hgt = 19;
+        const dx = s2.x - other.x, dy = s2.y - other.y, m = Math.hypot(dx, dy) || 1;
+        let lx = s2.x + (dx / m) * 42 + away * 16 - w / 2, ly = s2.y + (dy / m) * 42 - hgt / 2 + away * 18;
+        lx = Math.max(4, Math.min(W - w - 4, lx)); ly = Math.max(4, Math.min(H - hgt - 4, ly));
+        return { s2, label, w, hgt, lx, ly }; };
+      const bo = mkBox(so, si, 'Origin · المنشأ', -1), bi = mkBox(si, so, 'Insertion · المغرز', 1);
+      if (bo.lx < bi.lx + bi.w && bi.lx < bo.lx + bo.w && bo.ly < bi.ly + bi.hgt && bi.ly < bo.ly + bo.hgt) {
+        bi.ly = Math.max(4, Math.min(H - bi.hgt - 4, bo.ly + bo.hgt + 6));
+        if (bo.ly < bi.ly + bi.hgt && bi.ly < bo.ly + bo.hgt) bo.ly = Math.max(4, bi.ly - bo.hgt - 6); }
+      const dot = (b, color) => { ctx.strokeStyle = color; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(b.s2.x, b.s2.y); ctx.lineTo(b.lx + b.w / 2, b.ly + b.hgt / 2); ctx.stroke();
+        ctx.fillStyle = color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(b.s2.x, b.s2.y, 6, 0, 7); ctx.fill(); ctx.stroke();
+        ctx.globalAlpha = 0.94; ctx.fillStyle = color;
+        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(b.lx, b.ly, b.w, b.hgt, 6) : ctx.rect(b.lx, b.ly, b.w, b.hgt); ctx.fill();
+        ctx.globalAlpha = 1; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(b.label, b.lx + 6, b.ly + 10); };
+      dot(bo, '#15803d'); dot(bi, '#b91c1c');
       ctx.restore(); }
-    const oiContract = (p) => { /* generic contraction: belly bulge, no fake joint rotation */
-      for (const b of batches) { let touched = false;
-        for (const seg of b.segs) { const q = parts[seg.pi]; if (!q || !q.items || !q.items[0]) continue;
-          const pos = q.items[0].pos, y0 = q.bbox.a[1], y1 = Math.max(y0 + 1e-6, q.bbox.b[1]);
-          for (let v = 0; v < seg.vc; v++) { const o = (seg.v0 + v) * 4;
-            b.motArr[o] = 0; b.motArr[o + 1] = q.i === p.i ? 1 : 0;
-            const t = Math.max(0, Math.min(1, (pos[v*3+1] - y0) / (y1 - y0)));
-            b.motArr[o + 2] = q.i === p.i ? Math.pow(Math.sin(Math.PI * t), 0.7) : 0; b.motArr[o + 3] = 0; }
-          touched = true; }
-        if (touched) { gl.bindBuffer(gl.ARRAY_BUFFER, b.mb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, b.motArr); } }
-      motion.on = 1; motion.angle = 0; motion.twist = 0; motion.pivot = p.center.slice();
-      motion.bulge = Math.max(0.006, Math.min(0.02, p.radius * 0.10));
-      if (oiRaf) cancelAnimationFrame(oiRaf);
-      const t0 = performance.now();
-      const stepFn = (now) => { const k = (now - t0) / 3600;
-        if (k >= 1 || !card.isConnected) { motion.act = 0; motion.on = 0; oiRaf = 0; dirty = true; return; }
-        motion.act = Math.sin(Math.PI * Math.min(1, k * 2 % 1)) * 0.9 + 0.1; dirty = true;
-        oiRaf = requestAnimationFrame(stepFn); };
-      oiRaf = requestAnimationFrame(stepFn); };
     function drawPins(ctx, W, H) { const seen = new Set();
       for (const pin of pins) { seen.add(pin.id);
         const idxs = byName.get(pin.name); const el = pinChip(pin);
@@ -2681,11 +2802,18 @@ async function render(root) {
       }
       const color = bp ? PART_ACCENTS[bonePartLabels(part).findIndex(([l]) => l === selBonePart) % PART_ACCENTS.length] : LAB_COLORS[0];
       const off = 44 * Math.tanh((s2.x - W / 2) / 60); /* continuous: -44..+44, 0 at centre */
-      const lx = Math.max(52, Math.min(W - 52, s2.x + off + labOff.dx)); /* + his dragged offset */
-      const ly = Math.max(18, Math.min(H - 18, s2.y - 26 + labOff.dy));
+      let lx = s2.x + off + labOff.dx, ly = s2.y - 52 + labOff.dy; /* P2: label sits above the part, leader line points down — never covering it */ /* clamped by real label size below */
       const back = facingOf(anchor.point, anchor.normal) < 0.02;
       if (d) {
-        const text = bp ? bp[0] : dispName(part);
+        const S3 = window.ApexIdentitySearch;
+        const arName = (nameOf(part).ar || '').replace(/\s*—.*$/, '');
+        /* Pill rule superseded by parallel audit: short main only. */
+        /* Parallel merge: pill = SHORT MAIN name only, one horizontal
+           line (nameFor, the one naming function); part/side/Arabic
+           live in the card title, never in the pill. */
+        const text = bp ? bp[0] : (S3 && S3.nameFor
+          ? S3.nameFor(dispName(part), nameOf(part).ar, part.side).pill
+          : dispName(part));
         const key = part.i + '|' + text + '|' + color;
         if (key !== labState) {
           labState = key;
@@ -2694,13 +2822,18 @@ async function render(root) {
           d.classList.add('sel');
           d.style.borderColor = color; d.style.boxShadow = '0 2px 10px ' + color + '55';
         }
+        /* Fariss 2026-12-29: clamp by the label's real size so a long
+           name is never clipped at the stage edge. */
+        if (d._labKey !== key) { d._labKey = key; d._labW = d.offsetWidth || 104; d._labH = d.offsetHeight || 36; } const hw = d._labW / 2 + 4, hh = d._labH / 2 + 4; /* perf: no layout read per frame */
+        lx = Math.max(hw, Math.min(W - hw, lx)); ly = Math.max(hh, Math.min(H - hh, ly));
         d.style.opacity = back ? '0.55' : '1';
         d.style.transform = 'translate3d(' + lx.toFixed(2) + 'px,' + ly.toFixed(2) + 'px,0) translate(-50%,-50%)';
       }
-      ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1.6;
+      ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2.6;
       ctx.globalAlpha = back ? 0.45 : 1; if (back) ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(s2.x, s2.y); ctx.stroke();
-      ctx.beginPath(); ctx.arc(s2.x, s2.y, 3.2, 0, 7); if (back) ctx.stroke(); else ctx.fill();
+      ctx.beginPath(); ctx.arc(s2.x, s2.y, 5.5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.beginPath(); ctx.arc(s2.x, s2.y, 3.6, 0, 7); ctx.fillStyle = color; if (back) ctx.stroke(); else ctx.fill();
       ctx.restore();
     }
 
@@ -2712,6 +2845,7 @@ async function render(root) {
       try { ro.disconnect(); } catch (e) { /* ignore */ }
       try { io.disconnect(); } catch (e) { /* ignore */ }
       document.removeEventListener('visibilitychange', onVis);
+      try { if (contextGuard) contextGuard.detach(); } catch (e) {} contextGuard = null;
       for (const b of batches) { gl.deleteBuffer(b.vb); gl.deleteBuffer(b.nb); gl.deleteBuffer(b.cb); gl.deleteBuffer(b.pb); gl.deleteBuffer(b.sb); gl.deleteBuffer(b.ob); if (b.mb) gl.deleteBuffer(b.mb); if (b.bb) gl.deleteBuffer(b.bb); gl.deleteBuffer(b.ib); } batches = [];
       for (const pr of [P, PI]) { if (pr._sh) pr._sh.forEach((sh) => gl.deleteShader(sh)); gl.deleteProgram(pr); }
       try { if (pickFbo) gl.deleteFramebuffer(pickFbo); if (pickTex) gl.deleteTexture(pickTex); if (pickDepth) gl.deleteRenderbuffer(pickDepth); } catch (e) {} pickFbo = pickTex = pickDepth = null; // v5.403
@@ -2734,7 +2868,7 @@ async function render(root) {
       if (anim) { const k = Math.min(1, (now - anim.t0) / anim.ms); const e2 = 1 - Math.pow(1 - k, 5); const f = anim.from, t = anim.to; cam.yaw = f.yaw + (t.yaw - f.yaw) * e2; cam.pitch = f.pitch + (t.pitch - f.pitch) * e2; cam.dist = f.dist + (t.dist - f.dist) * e2; cam.t = f.t.map((v, i) => v + (t.t[i] - v) * e2); if (k >= 1) anim = null; dirty = true; }
       if (dirty) { dirty = false; const t0 = performance.now(); frame(false); drawLabels();
         try { const dirs = ['A','R','P','L']; const cTxt = dirs[Math.round(((cam.yaw % (Math.PI*2)) + Math.PI*2) / (Math.PI/2)) % 4] + ' · ' + (cam.pitch > 0.7 ? 'S' : cam.pitch < -0.7 ? 'I' : '·');
-          const cKey = cTxt + '|' + cam.pitch.toFixed(3) + '|' + cam.yaw.toFixed(3);
+          const cKey = cTxt + '|' + cam.pitch.toFixed(1) + '|' + cam.yaw.toFixed(1); /* perf root: compass DOM write ~10x less; every write fed 8 whole-DOM observers */
           if (cKey !== compassKey) { compassKey = cKey; compass.textContent = cTxt;
           cube.style.transform = 'rotateX(' + cam.pitch.toFixed(4) + 'rad) rotateY(' + (-(cam.yaw + flip * Math.PI)).toFixed(4) + 'rad)'; }
           const face = cam.pitch > 1.05 ? 'top' : cam.pitch < -1.05 ? 'bottom' : ['front','right','back','left'][Math.round(((cam.yaw % (Math.PI*2)) + Math.PI*2) / (Math.PI/2)) % 4];
@@ -2743,7 +2877,7 @@ async function render(root) {
         if (!firstFrameDone) { firstFrameDone = true; timing.firstFrameMs = performance.now() - (timing.t0 || performance.now()); }
         if (dragging || anim) { /* v5.373 freeze DPR while moving: backing-store resize mid-drag = visible pop/shimmer */ }
         else if (dprCooldown > 0) dprCooldown--;
-        else if (frameEma > 26 && dprScale > (boneMax && frameEma <= 42 ? Math.min(2, dprScale) : 1)) { if (++slowFrames > 20) { dprScale = Math.max(boneMax && frameEma <= 42 ? Math.min(2, dprScale) : 1, dprScale - 0.25); slowFrames = 0; dprCooldown = 60; dirty = true; } }
+        else if (frameEma > 24 && dprScale > (boneMax && frameEma <= 42 ? Math.min(2, dprScale) : 1)) { if (++slowFrames > 6) { dprScale = Math.max(boneMax && frameEma <= 42 ? Math.min(2, dprScale) : 1, dprScale - 0.25); slowFrames = 0; dprCooldown = 60; dirty = true; } }
         else if (frameEma < 10 && dprScale < dprMax) { if (++slowFrames > 45) { dprScale = Math.min(dprMax, dprScale + 0.25); slowFrames = 0; dprCooldown = 60; dirty = true; } }
         else slowFrames = 0; }
       raf = requestAnimationFrame(loop); }; raf = requestAnimationFrame(loop);
@@ -2893,7 +3027,7 @@ async function render(root) {
             choose(k, false, best); return; } }
         if (a) selAnchor = { name: parts[k].name, bonePart: null, point: a.point, normal: a.normal };
         choose(k, true); }
-      else if (!quiz) { sel = -1; selBonePart = null; selAnchor = null; boneMax = false; relSet.clear(); relFor = -1; dimOthers = false; card.hidden = true; drawList(); dirty = true; } }
+      else if (!quiz) { sel = -1; selBonePart = null; selAnchor = null; boneMax = false; relSet.clear(); relFor = -1; dimOthers = false; card.hidden = true; selActions.hidden = true; drawList(); dirty = true; } }
 
     // ----- joint focus -----
     function focusJoint(id) { const j = JOINT_PRESETS.find((x) => x.id === id); if (!j) return;
@@ -2906,21 +3040,63 @@ async function render(root) {
 
     // ----- UI -----
     const stats = {}; getStats().then((s) => Object.assign(stats, s));
-    function choose(i, focus, bonePart) { sel = i; selBonePart = bonePart || null; relSet.clear(); relFor = i; const p = parts[i]; dimOthers = true; boneMax = bonePartLabels(p).length > 0; /* v5.414 no DPR boost on tap: raising dprScale resized the canvas backing store + pick FBO mid-tap (realloc + 4x fragments) and stalled/dimmed the screen; quality tier governs resolution */ if (focus) goto({ yaw: cam.yaw, pitch: cam.pitch, dist: Math.max(0.3, Math.min(3.2, p.radius * (boneMax ? 4.3 : 5.2))), t: (selAnchor && selAnchor.name === p.name ? selAnchor.point.slice() : centerOf(p).slice()) }); /* v5.410 fly to the pressed surface point, not the centre — the pressed point stays under the pointer */ showStudioCard(); drawList(); dirty = true; try { drawLabels(); } catch (e) {} } // v5.231 ghost others; v5.307 name label updates immediately (no stale previous name) + camera fly-to by default
-    function showStudioCard() { card.textContent = ''; card.hidden = false; if (quiz) return; const p = parts[sel]; const st = stats[p.name];
+    /* P2: closing the card also clears the selection and its label —
+       the pill must never stay floating over the model alone. */
+    function closeCardClear() { card.hidden = true; selActions.hidden = true; sel = -1; selBonePart = null; selAnchor = null; hlSet = null; oiShow = null; relSet.clear(); relFor = -1; dirty = true; try { drawLabels(); } catch (e) {} }
+    function choose(i, focus, bonePart) { sel = i; selBonePart = bonePart || null; relSet.clear(); relFor = i; const p = parts[i]; dimOthers = false; /* Fariss 2026-12-29: only tapped part changes colour, rest natural */ boneMax = bonePartLabels(p).length > 0; /* v5.414 no DPR boost on tap: raising dprScale resized the canvas backing store + pick FBO mid-tap (realloc + 4x fragments) and stalled/dimmed the screen; quality tier governs resolution */ if (focus) goto({ yaw: cam.yaw, pitch: cam.pitch, dist: Math.max(0.3, Math.min(3.2, p.radius * (boneMax ? 4.3 : 5.2))), t: (selAnchor && selAnchor.name === p.name ? selAnchor.point.slice() : centerOf(p).slice()) }); /* v5.410 fly to the pressed surface point, not the centre — the pressed point stays under the pointer */ showStudioCard(); drawList(); dirty = true; try { drawLabels(); } catch (e) {} } // v5.231 ghost others; v5.307 name label updates immediately (no stale previous name) + camera fly-to by default
+    function showStudioCard() { card.textContent = ''; card.hidden = false; if (quiz) { selActions.hidden = true; return; } const p = parts[sel]; const st = stats[p.name];
       const parentIdx = []; if (p.parent && p.parentParts && p.parentParts.length) { const seen = new Set(); for (const nm of p.parentParts) for (const ix of byName.get(nm) || []) if (!seen.has(ix)) { seen.add(ix); parentIdx.push(ix); } }
       const badge = p.review === 'verified_dictionary' ? h('span', { class: 'an-badge ok', title: L('مطابق لمصطلح موثّق في القواميس الطبية', 'Matches a documented dictionary term') }, L('موثّق قاموسيًا', 'Dictionary-documented'))
         : p.review === 'composed_standard' ? h('span', { class: 'an-badge std', title: L('مركّب بقواعد التسمية التشريحية القياسية، بانتظار مراجعة بشرية', 'Composed by standard anatomical naming rules; pending human review') }, L('مصطلح قياسي مركّب', 'Standard composed term'))
         : p.review === 'machine_suggested' ? h('span', { class: 'an-badge warn', title: L('لم يُراجع طبيًا بعد', 'Not yet medically reviewed') }, L('مقترح آلي — لم يُراجع طبيًا', 'Machine-suggested — not medically reviewed')) : null;
-      card.append(h('b', null, dispName(p)), h('div', { class: 'en' }, (p.side ? p.side : '') + (p.fma ? (p.side ? ' · ' : '') + p.fma : '')), h('div', { class: 'small muted' }, (typeEn(p.type) || (CATS[curSys] ? CATS[curSys][1] : '')) + (p.group ? ' · ' + p.group : '') + (st && st.w ? ' · ' + L(`أخطأت فيها ${st.w} مرة`, `missed ${st.w}x`) : '') + ' ', badge));
-      { const bp = bonePartLabels(p);
-        if (bp.length) { const row = h('div', { class: 'an-act', role: 'group', 'aria-label': L('أجزاء العظمة — اختر جزءًا واحدًا', 'Bone parts — pick one') });
-          row.append(h('span', { class: 'small muted' }, L('أجزاء العظمة ملوّنة — اضغط جزءًا ليظهر اسمه وحده:', 'Coloured bone parts — press one to show only its name:')));
-          const allBtn = h('button', { type: 'button', 'aria-pressed': String(!selBonePart), onclick: () => choose(p.i, false, null) }, dispName(p));
-          if (!selBonePart) allBtn.classList.add('pri'); row.append(allBtn);
-          bp.forEach(([label], bi) => { const b = h('button', { type: 'button', 'aria-pressed': String(selBonePart === label), title: 'Derived region of ' + dispName(p), onclick: () => choose(p.i, false, label) }, '● ' + label); b.style.borderColor = PART_ACCENTS[bi % PART_ACCENTS.length]; b.style.boxShadow = 'inset 0 0 0 1px ' + PART_ACCENTS[bi % PART_ACCENTS.length];
-            if (selBonePart === label) b.classList.add('pri'); row.append(b); });
-          card.append(row); } } /* v5.368 parts in card, ONE floating label on model */
+      const nm = window.ApexIdentitySearch && window.ApexIdentitySearch.nameFor
+        ? window.ApexIdentitySearch.nameFor(dispName(p), nameOf(p).ar, p.side) : null;
+      card.append(h('b', null, nm ? nm.card : dispName(p)),
+        h('div', { class: 'small' + (nm && nm.arMissing ? ' muted' : '') }, nm ? nm.arNote : ''),
+        h('div', { class: 'en' }, dispName(p) + (p.fma ? ' · ' + p.fma : '')), h('div', { class: 'small muted' }, (typeEn(p.type) || (CATS[curSys] ? CATS[curSys][1] : '')) + (p.group ? ' · ' + p.group : '') + (st && st.w ? ' · ' + L(`أخطأت فيها ${st.w} مرة`, `missed ${st.w}x`) : '') + ' ', badge));
+      { /* Fariss 2026-12-31 selection action card: EVERY existing selection
+           action in one in-flow dock under the stage — hide/isolate/dim/
+           show-all, movement, origin-insertion, bone parts, select-all,
+           point note, quiz, close. Moved, not duplicated: the detail card
+           below keeps name/explanation/text only, so nothing is buried and
+           nothing floats over the model. */
+        const pt = () => window.ApexAnatomyPartTools ? (window.__apexPartTools = window.__apexPartTools || window.ApexAnatomyPartTools.create(parts, { system: curSys }), window.__apexPartTools.refresh(parts, curSys), window.__apexPartTools) : null;
+        selActions.textContent = ''; selActions.hidden = false; selActions.scrollLeft = 0;
+        const shortName = selBonePart || (nm ? nm.pill : dispName(p));
+        selActions.append(h('b', { class: 'an-sel-name', dir: 'auto', title: nm ? nm.card : dispName(p) }, shortName));
+        const hideBtn = h('button', { type: 'button', class: 'pri', 'data-sel-act': 'hide', 'aria-pressed': String(!p.visible), onclick: () => { const t = pt(); if (t) t.toggleHide(p); else p.visible = !p.visible; hideBtn.textContent = p.visible ? L('🙈 إخفاء', '🙈 Hide') : L('👁 إظهار', '👁 Show'); hideBtn.setAttribute('aria-pressed', String(!p.visible)); drawList(); dirty = true; } }, p.visible ? L('🙈 إخفاء', '🙈 Hide') : L('👁 إظهار', '👁 Show'));
+        const isoBtn = h('button', { type: 'button', class: 'pri', 'data-sel-act': 'isolate', onclick: () => { const t = pt(); const wasIso = isoBtn.dataset.on === '1'; if (t) { if (wasIso) t.exitIsolate(); else t.isolate(p); } else parts.forEach((x) => { x.visible = wasIso ? true : x.i === p.i; }); isoBtn.dataset.on = wasIso ? '' : '1'; isoBtn.textContent = wasIso ? L('🎯 عزل', '🎯 Isolate') : L('🎯 إنهاء العزل', '🎯 Exit isolate'); hideBtn.textContent = p.visible ? L('🙈 إخفاء', '🙈 Hide') : L('👁 إظهار', '👁 Show'); drawList(); dirty = true; } }, L('🎯 عزل', '🎯 Isolate'));
+        const dimBtn = h('button', { type: 'button', 'data-sel-act': 'dim', 'aria-pressed': String(!!dimOthers), onclick: () => { dimOthers = !dimOthers; dimBtn.setAttribute('aria-pressed', String(dimOthers)); dimBtn.textContent = dimOthers ? L('🌫 إلغاء التعتيم', '🌫 Undim') : L('🌫 تعتيم الباقي', '🌫 Dim others'); dirty = true; } }, dimOthers ? L('🌫 إلغاء التعتيم', '🌫 Undim') : L('🌫 تعتيم الباقي', '🌫 Dim others'));
+        const allBtn2 = h('button', { type: 'button', 'data-sel-act': 'show-all', onclick: () => { const t = pt(); if (t) { t.exitIsolate(); t.restoreAllHidden(); } parts.forEach((x) => { x.visible = true; }); dimOthers = false; hlSet = null; isoBtn.dataset.on = ''; isoBtn.textContent = L('🎯 عزل', '🎯 Isolate'); hideBtn.textContent = L('🙈 إخفاء', '🙈 Hide'); dimBtn.textContent = L('🌫 تعتيم الباقي', '🌫 Dim others'); drawList(); dirty = true; } }, L('👁 إظهار الكل', '👁 Show all'));
+        selActions.append(hideBtn, isoBtn);
+        const oiTop = oiFor(p);
+        if (p.layer === 'muscles' || oiTop) {
+          const mvBtn = h('button', { type: 'button', class: 'pri', 'data-hbd-link': '1', 'data-sel-act': 'movement',
+            title: L('افتحها في الحركة المتناسقة — عايز ياتو حركة؟', 'Open in Coordinated Movement — which movement?'),
+            onclick: async (e) => { const b = e.currentTarget; if (b.disabled) return;
+              b.disabled = true; b.setAttribute('aria-busy', 'true');
+              const old = b.textContent; b.textContent = L('جارٍ الفتح…', 'Opening…');
+              try { openHbdStudio(await hbdContractFor(p, p.en)); }
+              finally { b.disabled = false; b.removeAttribute('aria-busy'); b.textContent = old; } } },
+            L('🏃 الحركة المتناسقة', '🏃 Movement'));
+          selActions.append(mvBtn); }
+        selActions.append(dimBtn, allBtn2);
+        if (oiTop) selActions.append(h('button', { type: 'button', 'data-sel-act': 'oi', onclick: (e) => {
+          if (oiShow && oiShow.i === p.i) { oiShow = null; e.currentTarget.textContent = L('🎯 المنشأ والمغرز', '🎯 Origin & insertion'); }
+          else { const ep = oiEndpoints(p); if (ep) { oiShow = { i: p.i, ...ep }; e.currentTarget.textContent = L('إخفاء المنشأ والمغرز', 'Hide origin & insertion'); } }
+          dirty = true; try { drawLabels(); } catch (err) {} } },
+          oiShow && oiShow.i === p.i ? L('إخفاء المنشأ والمغرز', 'Hide origin & insertion') : L('🎯 المنشأ والمغرز', '🎯 Origin & insertion')));
+        const bp = bonePartLabels(p);
+        if (bp.length) { /* bone parts in the dock, ONE floating label on model */
+          const allBtn = h('button', { type: 'button', 'data-sel-act': 'bone-all', 'aria-pressed': String(!selBonePart), onclick: () => choose(p.i, false, null) }, dispName(p));
+          if (!selBonePart) allBtn.classList.add('pri'); selActions.append(allBtn);
+          bp.forEach(([label], bi) => { const b = h('button', { type: 'button', 'data-sel-act': 'bone-part', 'aria-pressed': String(selBonePart === label), title: 'Derived region of ' + dispName(p), onclick: () => choose(p.i, false, label) }, '● ' + label); b.style.borderColor = PART_ACCENTS[bi % PART_ACCENTS.length]; b.style.boxShadow = 'inset 0 0 0 1px ' + PART_ACCENTS[bi % PART_ACCENTS.length];
+            if (selBonePart === label) b.classList.add('pri'); selActions.append(b); }); }
+        if (parentIdx.length > 1) selActions.append(h('button', { type: 'button', 'data-sel-act': 'select-all', onclick: (e) => { hlSet = hlSet ? null : new Set(parentIdx); e.currentTarget.textContent = hlSet ? L('إلغاء تحديد الكل', 'Clear selection') : L('تحديد الكل', 'Select all'); dirty = true; } }, hlSet ? L('إلغاء تحديد الكل', 'Clear selection') : L('تحديد الكل', 'Select all')));
+        selActions.append(
+          h('button', { type: 'button', 'data-sel-act': 'pin', onclick: () => { card.hidden = true; selActions.hidden = true; togglePinMode(true); } }, L('📌 ملاحظة على نقطة', '📌 Point note')),
+          h('button', { type: 'button', 'data-sel-act': 'quiz', onclick: () => startQuiz(p.i) }, L('اختبرني فيه', 'Quiz me')),
+          h('button', { type: 'button', 'data-sel-act': 'close', 'aria-label': L('إغلاق البطاقة', 'Close card'), onclick: () => closeCardClear() }, L('إغلاق ✕', 'Close ✕'))); }
       // v5.157 tap card: name + ar/en positional explanation, only here after
       // tap/selection (labels stay off by default; nothing shown pre-tap).
       const touch = window.ApexDecisive && window.ApexDecisive.anatomyTouchCard ? window.ApexDecisive.anatomyTouchCard(p) : null;
@@ -2936,7 +3112,7 @@ async function render(root) {
         if (!(touch && touch.valid)) ex.append(
           h('div', { class: 'small', dir: 'auto' }, L('هذا هو ', 'This is the ') + dispName(p) + (p.side ? L('، الجهة: ', ', side: ') + p.side : '') + (p.group ? L('، ضمن ', ', in ') + p.group : '') + '.'),
           h('div', { class: 'small muted', dir: 'ltr' }, (p.en || dispName(p)) + (p.side ? ' — ' + p.side : '') + (p.fma ? ' · ' + p.fma : '') + '.'),
-          h('div', { class: 'small muted' }, L('شرح موضعي من بيانات BodyParts3D؛ ليس ادعاء وظيفة أو اعتمادًا طبيًا. BodyParts3D © DBCLS · CC BY 4.0', 'Positional explanation from BodyParts3D data; not a function claim or medical approval. BodyParts3D © DBCLS · CC BY 4.0')));
+          h('div', { class: 'small muted' }, L('شرح موضعي من بيانات Z-Anatomy؛ ليس ادعاء وظيفة أو اعتمادًا طبيًا. Z-Anatomy · CC BY-SA 4.0، مشتق من BodyParts3D © DBCLS', 'Positional explanation from Z-Anatomy data; not a function claim or medical approval. Z-Anatomy · CC BY-SA 4.0, derived from BodyParts3D © DBCLS')));
         const noteKey = 'apex.anatomy.note.' + (p.fma || p.name || dispName(p)) + (selBonePart ? '.' + selBonePart : '');
         let savedNote = ''; try { savedNote = localStorage.getItem(noteKey) || ''; } catch (e) {}
         const noteId = 'an-model-note-' + String(p.i);
@@ -2963,8 +3139,6 @@ async function render(root) {
            point is rotated to the far side. */
         { const mine = pins.filter((x) => x.name === p.name);
           const pinRow = h('div', { class: 'an-act', role: 'group', 'aria-label': L('ملاحظاتي على نقاط هذا الجزء', 'My point notes on this part') });
-          pinRow.append(h('button', { type: 'button', onclick: () => { card.hidden = true; togglePinMode(true); } },
-            L('📌 أضف ملاحظة عند نقطة أضغطها', '📌 Add a note at a point I press')));
           mine.forEach((pin) => pinRow.append(h('button', { type: 'button',
             title: pin.text || pin.title || '',
             onclick: () => openPinEditor(null, pin) },
@@ -2992,30 +3166,29 @@ async function render(root) {
         if (near.length) { const nb = h('div', { class: 'small' }, h('b', null, L('جيران تشريحيون (قرب مكاني): ','Anatomical neighbours (spatial): ')));
           near.forEach(({x}) => nb.append(h('button', { type: 'button', class: 'an-crumb', onclick: () => choose(x.i, true) }, dispName(x)), ' '));
           card.append(nb); }
-        card.append(h('div', { class: 'small muted' }, L('النظام: ','System: ') + p.layer + (p.side ? ' · ' + p.side : '') + (p.fma ? ' · ' + p.fma : '') + L(' · المصدر: BodyParts3D CC BY 4.0',' · Source: BodyParts3D CC BY 4.0'))); } // v5.231 deep card
+        card.append(h('div', { class: 'small muted' }, L('النظام: ','System: ') + p.layer + (p.side ? ' · ' + p.side : '') + (p.fma ? ' · ' + p.fma : '') + L(' · المصدر: Z-Anatomy CC BY-SA 4.0 (مشتق من BodyParts3D © DBCLS)',' · Source: Z-Anatomy CC BY-SA 4.0 (derived from BodyParts3D © DBCLS)'))); } // v5.231 deep card
       { const oi = oiFor(p);
         if (oi) { const d = oi.d;
-          const oiBox = h('div', { class: 'small', 'data-oi': oi.k },
+          /* Fariss 2026-12-30 stages 1+5: atlas joint motion was proven
+             wrong (foot muscles flying with the arm, tearing) and is
+             closed. The card keeps O/I/A and offers the identity link
+             into «الحركة المتناسقة», which asks «عايز ياتو حركة؟». */
+          const oiBox = h('div', { class: 'small an-oi-box', 'data-oi': oi.k },
             h('div', null, h('b', null, '🟢 Origin · المنشأ: '), d.o + (d.oAr ? ' — ' + d.oAr : '')),
             h('div', null, h('b', null, '🔴 Insertion · المغرز: '), d.i + (d.iAr ? ' — ' + d.iAr : '')),
             h('div', null, h('b', null, '💪 Action · الفعل: '), d.a + (d.aAr ? ' — ' + d.aAr : '')),
-            h('div', { class: 'an-act' },
-              h('button', { type: 'button', class: 'pri', onclick: (e) => {
-                if (oiShow && oiShow.i === p.i) { oiShow = null; e.currentTarget.textContent = L('🎯 أظهر المنشأ والمغرز على المجسم','🎯 Show origin & insertion'); }
-                else { const ep = oiEndpoints(p); if (ep) { oiShow = { i: p.i, ...ep }; e.currentTarget.textContent = L('إخفاء المنشأ والمغرز','Hide origin & insertion'); } }
-                dirty = true; try { drawLabels(); } catch (err) {} } },
-                oiShow && oiShow.i === p.i ? L('إخفاء المنشأ والمغرز','Hide origin & insertion') : L('🎯 أظهر المنشأ والمغرز على المجسم','🎯 Show origin & insertion')),
-              h('button', { type: 'button', class: 'pri', onclick: () => {
-                const ep = oiEndpoints(p); if (ep) oiShow = { i: p.i, ...ep };
-                if (d.move) startMuscleMotion(d.move); else oiContract(p);
-                dirty = true; } }, L('▶ شغّل الفعل — العضلة تتحرك','▶ Play action — muscle moves'))),
-            h('div', { class: 'muted' }, L('النقطتان المرسومتان مشتقتان من هندسة العضلة نفسها (تقريبيتان)، والنص بمرجع Snell للتشريح السريري بصياغتنا، دون نسخ حرفي.','Drawn points are derived from the muscle geometry (approximate); text follows Snell Clinical Anatomy as reference, in our own wording.')));
-          card.append(oiBox); } }
-      if (window.ApexAnatomyDescribe) { const dh = h('div', { class: 'small', 'data-describe': '1' }); card.append(dh); try { window.ApexAnatomyDescribe.mount(dh, p, { onShowOI: () => { const ep = oiEndpoints(p); if (ep) { oiShow = { i: p.i, ...ep }; dirty = true; } }, onPlayAction: () => { const oi2 = oiFor(p); if (oi2 && oi2.d.move) startMuscleMotion(oi2.d.move); else oiContract(p); dirty = true; } }); } catch (e) {} }
-      card.append(h('div', { class: 'an-act' }, h('button', { type: 'button', onclick: () => startQuiz(p.i) }, L('اختبرني فيه','Quiz me on it')), h('button', { type: 'button', onclick: () => { if (window.ApexAnatomyPartTools) (window.__apexPartTools=window.__apexPartTools||window.ApexAnatomyPartTools.create(parts,{system:curSys}),window.__apexPartTools.refresh(parts,curSys),window.__apexPartTools).hide(p); else p.visible=false; sel = -1; card.hidden = true; drawList(); dirty = true; } }, L('إخفاء', 'Hide')), h('button', { type: 'button', onclick: () => { if (window.ApexAnatomyPartTools) (window.__apexPartTools=window.__apexPartTools||window.ApexAnatomyPartTools.create(parts,{system:curSys}),window.__apexPartTools.refresh(parts,curSys),window.__apexPartTools).isolate(p); else parts.forEach((x) => { x.visible = x.i === p.i; }); drawList(); dirty = true; } }, L('عزل', 'Isolate')), h('button', { type: 'button', onclick: () => { dimOthers = !dimOthers; dirty = true; } }, L('تعتيم الباقي', 'Dim others')), h('button', { type: 'button', onclick: () => { parts.forEach((x) => { x.visible = true; }); dimOthers = false; hlSet = null; drawList(); dirty = true; } }, L('إظهار الكل', 'Show all')), h('button', { type: 'button', onclick: () => { card.hidden = true; } }, L('إغلاق البطاقة ✕', 'Close card ✕'))));
-      if (parentIdx.length > 1) card.querySelector('.an-act').prepend(h('button', { type: 'button', class: 'pri', onclick: () => { hlSet = hlSet ? null : new Set(parentIdx); dirty = true; } }, hlSet ? L('إلغاء تحديد الكل', 'Clear selection') : L('تحديد الكل', 'Select all'))); }
+            h('div', { class: 'muted' }, L('النقطتان المرسومتان مشتقتان من هندسة العضلة نفسها (تقريبيتان)، والنص بمرجع Snell للتشريح السريري بصياغتنا، دون نسخ حرفي. الحركة نفسها في استوديو «الحركة المتناسقة» — حركة الأطلس القديمة مقفولة لأنها ثبت خطؤها.','Drawn points are derived from the muscle geometry (approximate); text follows Snell Clinical Anatomy as reference, in our own wording. Movement itself lives in the Coordinated Movement studio — the old atlas motion is closed because it was proven wrong.')));
+          card.append(oiBox); }
+        else { /* Fariss 2026-12-29: fascia/tendon has no own action — offer moving the muscle under it */
+          const base = oiNorm(p.en).replace(/\b(fascia|aponeurosis|retinaculum|tendon|sheath|septum|membrane)\b/g,' ').replace(/\s+/g,' ').trim();
+          const under = base ? parts.find((x) => x.i !== p.i && (oiNorm(x.en) === base || oiNorm(x.en) === base + ' muscle') && oiFor(x)) : null;
+          if (under) card.append(h('div', { class: 'small an-oi-box' },
+            h('div', { class: 'muted' }, L('ده غلاف/لفافة، ما عضلة — الحركة للعضلة تحته في استوديو الحركة المتناسقة:', 'This is fascia, not a muscle — its movement is in the Coordinated Movement studio:')),
+            h('div', { class: 'an-act' }, h('button', { type: 'button', class: 'pri', onclick: async () => { choose(under.i, true); openHbdStudio(await hbdContractFor(under, (oiFor(under) || {}).k || under.en)); } }, L('افتح عضلة ','Open ') + dispName(under) + L(' في الحركة المتناسقة',' in Coordinated Movement'))))); } }
+      if (window.ApexAnatomyDescribe) { const dh = h('div', { class: 'small', 'data-describe': '1' }); card.append(dh); try { window.ApexAnatomyDescribe.mount(dh, p, { hideOI: true, onShowOI: () => { const ep = oiEndpoints(p); if (ep) { oiShow = { i: p.i, ...ep }; dirty = true; } }, onPlayAction: async () => openHbdStudio(await hbdContractFor(p, (oiFor(p) || {}).k || p.en)) }); } catch (e) {} }
+    }
     let listShown = 400; /* v5.236 list pages beyond the old hard 400 cap */
-    function drawList() { if (listPanel.hidden) return; listPanel.textContent = ''; listPanel.append(h('div', { class: 'an-row' }, h('span', { class: 'grow' }, L('قائمة الأجزاء', 'Parts list')), h('button', { type: 'button', 'aria-label': L('إغلاق القائمة', 'Close list'), onclick: () => { listPanel.hidden = true; } }, '✕'))); const f = normAr(q); const rows = !f ? parts.slice() : parts.map((p)=>({p,sc:fuzzyScore(q,p.searchKey)})).filter((x)=>x.sc>=50).sort((a,b)=>b.sc-a.sc).map((x)=>x.p); // v5.231 fuzzy ranked
+    function drawList() { if (listPanel.hidden) return; listPanel.textContent = ''; listPanel.append(h('div', { class: 'an-row' }, h('span', { class: 'grow' }, L('قائمة الأجزاء', 'Parts list')), h('button', { type: 'button', 'aria-label': L('إغلاق القائمة', 'Close list'), onclick: () => { listPanel.hidden = true; } }, '✕'))); const f = normAr(q); const rows = !f ? parts.slice() : rankParts(q).map((x)=>x.p); // v5.231 fuzzy ranked
       if (f) { const concepts = new Set(rows.map((p) => p.concept_ar || p.concept || p.fma).filter(Boolean)).size;
         const crossN = searchGlobal(q).hits.filter((e) => e.system !== curSys).length; listPanel.append(h('div', { class: 'an-row muted', role: 'status' }, rows.length + ' ' + L('جزءًا هنا', 'parts here') + (crossN ? ' + ' + crossN + ' ' + L('في أنظمة أخرى', 'in other systems') : '') + ' · ' + concepts + ' ' + L('مفهومًا (FMA)', 'concepts (FMA)'))); }
       if (!rows.length) listPanel.append(h('div', { class: 'an-row' }, L('لا نتائج', 'No results'))); listPanel.append(h('div', { class: 'an-row muted', role: 'status' }, L('يعرض ', 'Showing ') + Math.min(listShown, rows.length) + ' / ' + rows.length + L(' جزءًا', ' parts'))); rows.slice(0, listShown).forEach((p) => listPanel.append(h('div', { class: 'an-row', 'aria-selected': String(p.i === sel), onclick: () => { choose(p.i, true); } }, h('span', { class: 'grow' }, dispName(p), h('span', { class: 'en' }, (p.side ? p.side + ' · ' : '') + (p.fma || ''))), h('button', { type: 'button', 'aria-label': L('إظهار/إخفاء', 'Show/hide'), onclick: (e) => { e.stopPropagation(); p.visible = !p.visible; drawList(); dirty = true; } }, p.visible ? '👁' : '🚫'))));
@@ -3029,8 +3202,115 @@ async function render(root) {
             h('span', { class: 'muted' }, CATS[e.system] ? CATS[e.system][1] : e.system))));
         }
       } }
-    search.addEventListener('input', () => { q = search.value; listShown = 400; /* v5.236 reset page on new search */ if (listPanel.hidden && q) { listPanel.hidden = false; } drawList(); });
-    search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const hit = parts.map((p)=>({p,sc:fuzzyScore(q,p.searchKey)})).filter((x)=>x.sc>=50).sort((a,b)=>b.sc-a.sc)[0]?.p; if (hit) choose(hit.i, true); } });
+    const rankParts = (qq) => { const f = normAr(qq).trim(); return parts.map((p) => {
+        const en = normAr(p.en || ''), nm = normAr(p.name || '');
+        let sc = fuzzyScore(qq, p.searchKey);
+        if (en === f || nm === f) sc += 1000;
+        else if (en.startsWith(f) || nm.startsWith(f)) sc += 500;
+        else if (en.includes(f)) sc += 200;
+        return { p, sc, exact: en === f || nm === f };
+      }).filter((x) => x.sc >= 50)
+        .sort((a, b) => b.sc - a.sc || (a.p.en || '').length - (b.p.en || '').length); };
+    /* P0 cycle 6 root fix: suggestions come from the identity index
+       (491 identities + 3,398 atlas structures, Arabic/English, head
+       and part names, side, type) and render in their own box under
+       the search field while typing — independent of which system is
+       loaded, of the parts list, and of studio rebuilds. Typing
+       "pectoralis major" or "Pec" must always show suggestions;
+       a loading or no-result state is shown explicitly, never blank. */
+    let suggestBox = document.getElementById('an-identity-suggest');
+    if (!suggestBox) {
+      suggestBox = h('div', { id: 'an-identity-suggest', role: 'listbox',
+        'aria-label': L('اقتراحات البحث', 'Search suggestions'), hidden: true });
+      suggestBox.style.cssText = 'position:fixed;z-index:95;overflow:auto;background:var(--surface);' +
+        'border:1px solid var(--border);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.35);padding:6px';
+      document.body.appendChild(suggestBox);
+    }
+    const hideSuggest = () => { suggestBox.hidden = true; };
+    const placeSuggest = () => {
+      const S = window.ApexIdentitySearch;
+      const r = search.getBoundingClientRect();
+      const pos = S ? S.suggestBoxPosition(r, window.innerWidth, window.innerHeight)
+        : { left: 8, top: r.bottom + 6, width: Math.max(240, r.width), maxHeight: 320 };
+      suggestBox.style.left = pos.left + 'px'; suggestBox.style.top = pos.top + 'px';
+      suggestBox.style.width = pos.width + 'px'; suggestBox.style.maxHeight = pos.maxHeight + 'px';
+    };
+    const pickSuggestion = (entry) => {
+      hideSuggest();
+      if (entry.kind === 'identity') {
+        openHbdStudio({ entityId: entry.entityId, side: entry.side || null, name: entry.nameEn });
+        return;
+      }
+      if (entry.kind === 'region') { openRegion(entry.regionId); return; }
+      const loaded = parts.find((p) => p.name === entry.atlasKey);
+      if (loaded) { choose(loaded.i, true); return; }
+      pendingSelect = entry.atlasKey;
+      const tg = sysTarget({ system: entry.system, pack: entry.pack });
+      open(tg[0], tg[1]);
+    };
+    const renderSuggest = () => {
+      const query = search.value;
+      if (!query.trim()) { hideSuggest(); return; }
+      suggestBox.textContent = ''; placeSuggest(); suggestBox.hidden = false;
+      const S = window.ApexIdentitySearch;
+      if (!S || !IDENTITY_INDEX) {
+        /* P2 root fix «لا اقتراحات»: never a blank/loading-only box.
+           Show instant results from the already-loaded names index
+           (Arabic/English/typo via fuzzyScore) while the identity
+           index warms, then re-render with the ranked identities. */
+        const instant = searchGlobal(query).hits.slice(0, 12);
+        if (instant.length) {
+          instant.forEach((e) => {
+            const row = h('button', { type: 'button', role: 'option', class: 'an-suggest-row',
+              'data-entity-id': 'atlas:' + e.name, 'data-kind': 'atlas', 'data-side': e.side || '',
+              onclick: () => { hideSuggest(); const ld = parts.find((p) => p.name === e.name);
+                if (ld) choose(ld.i, true); else { pendingSelect = e.name; const tg = sysTarget(e); open(tg[0], tg[1]); } } },
+              h('span', { dir: 'auto', style: { fontWeight: '700' } },
+                ((e.ar || '').replace(/\s*—.*$/, '') ? (e.ar || '').replace(/\s*—.*$/, '') + ' · ' : '') + e.en),
+              h('span', { class: 'muted' }, ' · ' + [e.side === 'right' ? 'يمين Right' : e.side === 'left' ? 'يسار Left' : ''].filter(Boolean).join(' · ')));
+            row.style.cssText = 'display:block;width:100%;text-align:start;min-height:48px;padding:8px 10px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);font:inherit;line-height:1.5;cursor:pointer;white-space:normal;overflow-wrap:anywhere';
+            suggestBox.append(row);
+          });
+        } else {
+          suggestBox.append(h('div', { class: 'an-row muted', role: 'status' },
+            L('جارٍ تجهيز فهرس البحث… اكتب الاسم بالعربية أو الإنجليزية', 'Preparing the search index… type in Arabic or English')));
+        }
+        loadIdentityIndex().then(() => { if (search.value === query) renderSuggest(); });
+        return;
+      }
+      const hits = S.searchEntries(IDENTITY_INDEX.entries, query, 12);
+      if (!hits.length) {
+        suggestBox.append(h('div', { class: 'an-row', role: 'status' },
+          L('لا نتائج لـ«' + query + '» — جرّب الاسم بالإنجليزية أو العربية أو اختصارًا مثل Pec',
+            'No results for "' + query + '" — try English, Arabic, or an abbreviation like Pec')));
+        return;
+      }
+      hits.forEach((entry) => {
+        const sideAr = entry.side === 'right' ? 'يمين Right' : entry.side === 'left' ? 'يسار Left' : '';
+        const row = h('button', { type: 'button', role: 'option', class: 'an-suggest-row',
+          'data-entity-id': entry.entityId, 'data-kind': entry.kind,
+          'data-side': entry.side || '',
+          onclick: () => pickSuggestion(entry) },
+          h('span', { dir: 'auto', style: { fontWeight: '700' } }, entry.nameAr ? entry.nameAr.replace(/\s*—.*$/, '') + ' · ' + entry.nameEn : entry.nameEn),
+          h('span', { class: 'muted' }, ' · ' + [entry.type, sideAr,
+            entry.kind === 'identity' ? L('عضلة كاملة — اختر الجزء/الحركة', 'whole muscle — pick part/movement') : '']
+            .filter(Boolean).join(' · ')));
+        row.style.cssText = 'display:block;width:100%;text-align:start;min-height:48px;padding:8px 10px;' +
+          'border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);' +
+          'font:inherit;line-height:1.5;cursor:pointer;white-space:normal;overflow-wrap:anywhere';
+        suggestBox.append(row);
+      });
+    };
+    search.addEventListener('input', () => { q = search.value; listShown = 400; renderSuggest(); });
+    search.addEventListener('focus', () => { if (search.value.trim()) renderSuggest(); });
+    search.addEventListener('blur', () => { setTimeout(hideSuggest, 250); });
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { hideSuggest(); return; }
+      if (e.key !== 'Enter') return;
+      const first = suggestBox.querySelector('.an-suggest-row');
+      if (first) first.click(); /* explicit first suggestion, never a silent other part */
+    });
+    loadIdentityIndex(); /* warm the index when anatomy opens, not on first keystroke */
 
     // ----- quiz (Arabic + English options, recorded locally per part) -----
     const saveStats = () => { db.kvSet('stats', STATS_KEY, stats).catch(() => {}); };
@@ -3053,7 +3333,7 @@ async function render(root) {
         opts.forEach((o) => box.append(h('button', { type: 'button', onclick: (e) => { const ok = o.i === t.i; answer(ok, e.currentTarget); [...box.children].forEach((b, bi) => { if (opts[bi].i === t.i) b.classList.add('ok'); }); res.textContent = ok ? L('صحيح', 'Correct') : L('الصحيح: ', 'Correct: ') + dispName(t); } }, dispName(o))));
         card.append(h('b', null, L('ما اسم الجزء المضيء؟', 'Name the highlighted part')), box, res);
       }
-      card.append(h('div', { class: 'an-act' }, h('button', { class: 'pri', type: 'button', onclick: () => startQuiz() }, L('التالي', 'Next')), h('button', { type: 'button', onclick: () => { quiz = null; card.hidden = true; dirty = true; } }, L('إنهاء', 'End')))); dirty = true; }
+      card.append(h('div', { class: 'an-act' }, h('button', { class: 'pri', type: 'button', onclick: () => startQuiz() }, L('التالي', 'Next')), h('button', { type: 'button', onclick: () => { quiz = null; card.hidden = true; selActions.hidden = true; dirty = true; } }, L('إنهاء', 'End')))); dirty = true; }
 
     // v5.231 games + guided lesson + patient case (offline, autosaved score)
     const gameState = () => { try { return JSON.parse(localStorage.getItem('apex.anatomy.game.v1') || '{"score":0,"answered":0}'); } catch(e){ return {score:0,answered:0}; } };
@@ -3071,7 +3351,7 @@ async function render(root) {
         h('div', { class: 'an-act' }, h('button', { class: 'pri', type: 'button', onclick: check }, L('تحقق','Check')),
           h('button', { type: 'button', onclick: () => { hinted = true; const par = t.chain && t.chain[0]; res.textContent = L('تلميح: يبدأ بـ«','Hint: starts with “') + String(t.en || '').charAt(0) + '»' + (par ? ' · ' + L('جزء من: ','Part of: ') + par.en : ''); inp.focus(); } }, L('💡 تلميح','💡 Hint')),
           h('button', { type: 'button', onclick: () => startTypeGame() }, L('التالي','Next')),
-          h('button', { type: 'button', onclick: () => { quiz = null; card.hidden = true; dirty = true; } }, L('إنهاء','End'))));
+          h('button', { type: 'button', onclick: () => { quiz = null; card.hidden = true; selActions.hidden = true; dirty = true; } }, L('إنهاء','End'))));
       setTimeout(() => inp.focus(), 50); dirty = true; }
     // v5.235 guided lesson: walks the weakest reference lesson section by
     // section (objectives -> core -> relations -> neurovascular -> clinical
@@ -3136,128 +3416,60 @@ async function render(root) {
 
     // v5.231 Astra-failure treatment: muscle motion, lab, build-own, ready exams, languages
     const showAstraCard5228=(title,...kids)=>{quiz=null;card.hidden=false;card.textContent='';card.append(h('b',null,title),...kids);dirty=true;};
-    // v5.231 realistic muscle motion: joint-axis skinning of the distal segment on the
-    // real BodyParts3D geometry + Hill activation/force-length/force-velocity + volume bulge.
-    // ROM caps are AAOS clinical reference values; muscle parameters are documented estimates.
-    const MOTION_MOVES = [
-      { id:'knee-flex', ar:'ثني الركبة', en:'Knee flexion', pack:'leg', rom:135, from:0, sign:1, band:0.035, pivotFrac:0.10, twist:-8,
-        agonist:/biceps femoris|semitendinosus|semimembranosus/i, synergist:/gastrocnemius|sartorius|gracilis/i, antagonist:/quadriceps|rectus femoris|vastus/i,
-        fiberCm:9, penn:12, armCm:3.8, noteAr:'دوران داخلي مصاحب للساق + تراجع محور الركبة', noteEn:'Coupled tibial internal rotation + axis rollback' },
-      { id:'knee-ext', ar:'بسط الركبة', en:'Knee extension', pack:'leg', rom:90, from:90, to:0, sign:1, band:0.035, pivotFrac:0.06, twist:6,
-        agonist:/quadriceps|rectus femoris|vastus/i, synergist:/tensor fasciae/i, antagonist:/biceps femoris|semitendinosus|semimembranosus/i,
-        fiberCm:8, penn:15, armCm:4.6, noteAr:'آلية القفل اللولبي عند نهاية البسط', noteEn:'Screw-home locking near terminal extension' },
-      { id:'hip-flex', ar:'ثني الورك', en:'Hip flexion', pack:'leg', rom:120, from:0, sign:-1, band:0.05, pivotFrac:0.18, twist:0,
-        agonist:/iliopsoas|psoas major|iliacus/i, synergist:/rectus femoris|sartorius|tensor fasciae|pectineus/i, antagonist:/gluteus maximus|biceps femoris|semitendinosus/i,
-        fiberCm:10, penn:8, armCm:5.5, noteAr:'ذراع عزم أكبر في منتصف المدى', noteEn:'Moment arm peaks mid-range' },
-      { id:'hip-ext', ar:'بسط الورك', en:'Hip extension', pack:'leg', rom:25, from:0, sign:1, band:0.05, pivotFrac:0.30, twist:0,
-        agonist:/gluteus maximus/i, synergist:/biceps femoris|semitendinosus|semimembranosus|adductor magnus/i, antagonist:/iliopsoas|psoas|rectus femoris/i,
-        fiberCm:13, penn:5, armCm:6.5, noteAr:'المدى محدود بالأربطة الأمامية للورك', noteEn:'Range limited by anterior hip ligaments' },
-      { id:'ankle-dorsi', ar:'رفع القدم (ثني ظهري)', en:'Dorsiflexion', pack:'leg', rom:20, from:0, sign:-1, band:0.025, pivotFrac:0.04, twist:3, axisTilt:0.18,
-        agonist:/tibialis anterior/i, synergist:/extensor hallucis|extensor digitorum longus|fibularis tertius/i, antagonist:/gastrocnemius|soleus/i,
-        fiberCm:7, penn:10, armCm:3.5, noteAr:'محور كاحل مائل: رفع مع انقلاب خارجي خفيف', noteEn:'Oblique ankle axis: dorsiflexion + slight eversion' },
-      { id:'ankle-plantar', ar:'دفع القدم (ثني أخمصي)', en:'Plantarflexion', pack:'leg', rom:50, from:0, sign:1, band:0.025, pivotFrac:0.14, twist:-4, axisTilt:0.18,
-        agonist:/gastrocnemius|soleus/i, synergist:/fibularis longus|fibularis brevis|tibialis posterior/i, antagonist:/tibialis anterior/i,
-        fiberCm:5, penn:25, armCm:5.0, noteAr:'وتر أخيل مرن: الألياف تقصر أقل من حركة المفصل', noteEn:'Elastic Achilles tendon: fibers shorten less than joint moves' },
-      { id:'elbow-flex', ar:'ثني المرفق', en:'Elbow flexion', pack:'arm', rom:145, from:0, sign:-1, band:0.03, pivotFrac:0.08, twist:0,
-        agonist:/biceps brachii|brachialis/i, synergist:/brachioradialis/i, antagonist:/triceps brachii/i,
-        fiberCm:12, penn:0, armCm:4.5, noteAr:'ذراع عزم الذراعية تبلغ ذروتها قرب 90°', noteEn:'Biceps moment arm peaks near 90°' },
-      { id:'elbow-ext', ar:'بسط المرفق', en:'Elbow extension', pack:'arm', rom:120, from:120, to:0, sign:-1, band:0.03, pivotFrac:0.06, twist:0,
-        agonist:/triceps brachii/i, synergist:/anconeus/i, antagonist:/biceps brachii|brachialis/i,
-        fiberCm:9, penn:15, armCm:2.5, noteAr:'النتوء المرفقي يطيل ذراع العزم', noteEn:'Olecranon lengthens the moment arm' },
-    ];
-    const motionFind = (re, sideSign) => parts.filter((p) => re.test(p.en || ''))
-      .sort((a, b) => ((Math.sign(b.center[0]) === sideSign) - (Math.sign(a.center[0]) === sideSign)) || (b.radius - a.radius))[0] || null;
-    const stopMotion = () => { if (motionRaf) cancelAnimationFrame(motionRaf); motionRaf = 0; motion.on = 0; motion.angle = 0; motion.twist = 0; motion.act = 0; dirty = true; };
-    function startMuscleMotion(presetId) {
-      let sideSign = 1; let mv = MOTION_MOVES.find((m) => m.id === presetId) || MOTION_MOVES[0];
-      let joint = mv.from || 0; let load = 30; let speed = 1; let playing = false; let act = 0; let lastJoint = joint; let vel = 0;
-      const out = h('div', { class: 'small', 'data-motion-out': '1' });
-      const slider = h('input', { type: 'range', min: '0', max: String(mv.rom), value: String(joint), step: '1', 'aria-label': L('زاوية المفصل بالدرجات', 'Joint angle in degrees') });
-      const loadSlider = h('input', { type: 'range', min: '0', max: '100', value: '30', step: '5', 'aria-label': L('الحمل الخارجي', 'External load') });
-      const setup = () => {
-        const agonist = motionFind(mv.agonist, sideSign);
-        if (!agonist) { stopMotion(); out.textContent = L('جارٍ تحميل عضلات الطرف…', 'Loading limb muscles…');
-          window.__apexPendingMotion = mv.id; open('muscles', mv.pack); return null; }
-        const pivot = [agonist.center[0], agonist.bbox.a[1] + mv.pivotFrac * (agonist.bbox.b[1] - agonist.bbox.a[1]), agonist.center[2]];
-        applyMotionWeights(mv, pivot, sideSign);
-        motion.pivot = pivot;
-        const tilt = (mv.axisTilt || 0) * sideSign; const ax = [1, 0, tilt]; const m = Math.hypot(...ax);
-        motion.axis = ax.map((v) => v / m); motion.on = 1;
-        sel = agonist.i; dimOthers = false;
-        goto({ yaw: sideSign > 0 ? 0.7 : -0.7, pitch: 0.05, dist: Math.max(0.85, agonist.radius * (innerWidth < 760 ? 8.0 : 4.6)), t: pivot.slice() }); // v5.235 phone framing leaves panel room
-        return agonist;
-      };
-      let agonist = setup(); if (!agonist) return;
-      const render = (dtMs) => {
-        const frac = Math.max(0, Math.min(1, joint / mv.rom));
-        const arm = __motionMath.momentArmCm(mv.armCm, frac);
-        const toDeg = mv.to == null ? mv.rom : mv.to; const dir = Math.sign(toDeg - (mv.from || 0)) || 1;
-        const l = __motionMath.fiberLength(joint, mv.from || 0, toDeg, arm, mv.fiberCm); // v5.235 extension shortens agonist
-        const target = Math.max(0.08, Math.min(1, 0.18 + load / 130 + 0.35 * Math.sin(Math.PI * frac)));
-        act = __motionMath.activationStep(act, playing || joint !== (mv.from || 0) ? target : 0.05, dtMs || 16);
-        const fiberVel = (vel * dir * Math.PI / 180) * arm / mv.fiberCm; // v5.235 + shortening in both directions
-        const fL = __motionMath.forceLength(l); const fV = __motionMath.forceVelocity(fiberVel);
-        const fP = __motionMath.passiveForce(l); const fTot = __motionMath.hillForce(act, l, fiberVel);
-        const penn = __motionMath.pennationDeg(mv.penn, l);
-        const torque = fTot * Math.cos(penn * Math.PI / 180) * (arm / mv.armCm);
-        motion.angle = mv.sign * joint * Math.PI / 180;
-        motion.twist = (mv.twist || 0) * frac * sideSign * Math.PI / 180;
-        motion.act = act;
-        motion.bulge = __motionMath.bulgeMeters(Math.max(0.03, agonist.radius * 0.4), l, act);
-        const phase = Math.abs(vel) < 2 ? L('ثبات (أيزومتري)', 'Isometric hold')
-          : (vel > 0) === ((mv.to == null ? mv.rom : mv.to) > (mv.from || 0)) ? L('تقصير (مركزي)', 'Shortening (concentric)') : L('إطالة تحت حمل (لامركزي)', 'Lengthening under load (eccentric)');
-        out.textContent = mv.en + ' · ' + Math.round(joint) + '°/' + mv.rom + '° · ' + phase
-          + '\n' + L('العضلة: ', 'Muscle: ') + dispName(agonist)
-          + '\n' + L('تفعيل ', 'Activation ') + Math.round(act * 100) + '% · ' + L('طول الليف ', 'Fiber length ') + Math.round(l * 100) + '%'
-          + ' · fL ' + fL.toFixed(2) + ' · fV ' + fV.toFixed(2)
-          + ' · ' + L('قوة سلبية ', 'Passive ') + fP.toFixed(2) + ' · ' + L('قوة كلية ', 'Total force ') + Math.round(fTot * 100) + '%'
-          + '\n' + L('ذراع العزم ', 'Moment arm ') + arm.toFixed(1) + ' cm · ' + L('زاوية التريّش ', 'Pennation ') + Math.round(penn) + '°'
-          + ' · ' + L('عزم نسبي ', 'Relative torque ') + Math.round(torque * 100) + '%'
-          + '\n' + L('مؤازرات (برتقالي): ', 'Synergists (orange): ') + ((window.__apexMotionRoles?.synergist || []).join(', ') || '—')
-          + '\n' + L('مضادة (أزرق): ', 'Antagonist (blue): ') + ((window.__apexMotionRoles?.antagonist || []).slice(0, 4).join(', ') || '—')
-          + '\n' + lt(mv.noteAr, mv.noteEn);
-        dirty = true;
-      };
-      slider.addEventListener('input', () => { const nj = +slider.value; vel = (nj - lastJoint) * 8; lastJoint = nj; joint = nj; render(50); });
-      loadSlider.addEventListener('input', () => { load = +loadSlider.value; render(50); });
-      const playBtn = h('button', { type: 'button', class: 'pri' }, L('▶ شغّل الحركة', '▶ Play motion'));
-      playBtn.addEventListener('click', () => {
-        if (playing) { playing = false; playBtn.textContent = L('▶ شغّل الحركة', '▶ Play motion'); return; }
-        playing = true; playBtn.textContent = L('⏸ أوقف', '⏸ Pause');
-        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const from = mv.from || 0; const to = mv.to == null ? mv.rom : mv.to;
-        const dur = (reduced ? 4200 : 2400) / speed; let t0 = performance.now(); let dir = 1; let prev = joint; let prevT = t0;
-        const step = (now) => { if (!playing || !card.isConnected) { playing = false; return; }
-          let k = (now - t0) / dur;
-          if (k >= 1) { dir = -dir; t0 = now; k = 0; if (dir > 0) { /* full cycle done, keep looping until pause */ } }
-          const e = __motionMath.minimumJerk(k);
-          joint = dir > 0 ? from + (to - from) * e : to + (from - to) * e;
-          const dt = Math.max(1, now - prevT); vel = (joint - prev) / dt * 1000; prev = joint; prevT = now;
-          slider.value = String(Math.round(joint)); render(dt);
-          motionRaf = requestAnimationFrame(step); };
-        motionRaf = requestAnimationFrame(step);
-      });
-      const moveBtns = MOTION_MOVES.map((m) => h('button', { class: 'an-chip', type: 'button', 'data-motion': m.id,
-        onclick: () => { playing = false; if (motionRaf) cancelAnimationFrame(motionRaf); mv = m; joint = m.from || 0; lastJoint = joint; act = 0;
-          slider.max = String(m.rom); slider.value = String(joint); agonist = setup(); if (agonist) render(50); } }, m.en));
-      const sideBtn = h('button', { class: 'an-chip', type: 'button', onclick: (e) => { sideSign = -sideSign;
-        e.currentTarget.textContent = sideSign > 0 ? L('الجهة: يمين', 'Side: right') : L('الجهة: يسار', 'Side: left');
-        agonist = setup(); if (agonist) render(50); } }, L('الجهة: يمين', 'Side: right'));
-      const speedBtn = h('button', { class: 'an-chip', type: 'button', onclick: (e) => { speed = speed >= 2 ? 0.5 : speed * 2;
-        e.currentTarget.textContent = L('السرعة ', 'Speed ') + speed + '×'; } }, L('السرعة 1×', 'Speed 1×'));
-      showAstraCard5228(L('💪 عضلات أثناء العمل — محاكاة واقعية', '💪 Muscles in motion — realistic simulation'),
-        h('div', { class: 'an-act' }, ...moveBtns),
-        h('div', { class: 'small muted' }, L('زاوية المفصل (مدى سريري مرجعي AAOS)', 'Joint angle (AAOS clinical ROM)')),
-        slider,
-        h('div', { class: 'small muted' }, L('الحمل الخارجي', 'External load')), loadSlider,
-        out,
-        h('div', { class: 'an-act' }, playBtn, sideBtn, speedBtn,
-          h('button', { type: 'button', onclick: () => { playing = false; stopMotion(); joint = mv.from || 0; slider.value = String(joint); agonist = setup(); if (agonist) render(50); } }, L('تصفير', 'Reset')),
-          h('button', { type: 'button', onclick: () => { playing = false; stopMotion(); card.hidden = true; } }, L('إنهاء', 'End'))),
-        h('div', { class: 'small muted' }, L('القطعة البعيدة تدور حول محور المفصل، بطن العضلة ينتفخ بحفظ الحجم، والمضادة تتمدد — حركات فيزيائية واقعية: مدى مفصل AAOS ونموذج Hill بمعاملات تقديرية موثقة، والفعل بمرجع Snell — لا محاكاة مريض بعينه ولا تشخيص.',
-          'Distal segment rotates about the joint axis, belly bulges volume-preserving, antagonist stretches — Hill model with documented estimated parameters, not patient-specific, not diagnosis.')));
-      render(50);
+    /* Fariss 2026-12-30 stage 1: the atlas joint-motion engine
+       (apex-joint-motion.js + apex-motion-engine.js, segment skinning
+       in this viewer) was proven wrong on device — foot muscles flew
+       with the arm, 92/128 parts tore — so it is deleted from the
+       student experience, not patched. No button here can play it:
+       every former entry point redirects to the «الحركة المتناسقة»
+       studio (Human-Body-Diagram core), with the muscle preselected
+       when one is named. Muscle cards, O/I/A, search and peeling in
+       the atlas are untouched. */
+    /* P0 cycle 6 explicit contract: {entityId, side, name} from the
+       muscle card / search suggestion into HBD; movementId is added
+       only by the student's own movement pick inside HBD. */
+    async function hbdContractFor(part, fallbackName) {
+      const idx = IDENTITY_INDEX || await loadIdentityIndex();
+      const entry = idx && part ? idx.byAtlasKey[part.name] : null;
+      return { entityId: entry ? entry.entityId : null,
+        side: (part && part.side) || (entry && entry.side) || null,
+        name: fallbackName || (part && part.en) || null };
     }
+    function openHbdStudio(contractOrName) {
+      const H = window.APEX_HBD;
+      const contract = typeof contractOrName === 'string'
+        ? { entityId: null, side: null, name: contractOrName } : contractOrName;
+      if (H && contract && (contract.entityId || contract.name) && H.openForMuscle) {
+        H.openForMuscle(contract); return true;
+      }
+      if (H && H.open) { H.open(); return true; }
+      toast(L('استوديو الحركة المتناسقة لسه بيتحمّل — جرّب بعد لحظة','Coordinated Movement studio is still loading — try again in a moment'), 'err');
+      return false;
+    }
+    /* Compat name for older callers/tests: redirects, never plays
+       atlas motion. */
+    function startMuscleMotion() { return openHbdStudio(); }
+    /* Identity link back: exact English name only, proven against the
+       atlas index before any jump is offered or taken. */
+    const exactAtlasEntry = (name) => {
+      const want = String(name || '').trim().toLowerCase();
+      if (!want) return null;
+      const idx = globalIndex();
+      return idx.find((e) => String(e.en || '').trim().toLowerCase() === want)
+        /* P1: core names drop the 'muscle' suffix the atlas keeps
+           (156/395 exact -> 243/395). Deterministic suffix only,
+           never fuzzy: a wrong jump is worse than no jump. */
+        || idx.find((e) => String(e.en || '').trim().toLowerCase() === want + ' muscle')
+        || null;
+    };
+    const hasPartExact = (name) => !!exactAtlasEntry(name);
+    const openPartByName = (name) => {
+      const e = exactAtlasEntry(name);
+      if (!e) return false;
+      pendingSelect = e.name;
+      const tg = sysTarget(e); open(tg[0], tg[1]);
+      return true;
+    };
 
     // v5.235 distinctive real lab apps (ar/en only): data-driven, reference-linked.
     const LAB_EXTRA = {
@@ -3296,7 +3508,7 @@ async function render(root) {
       const data=await loadLower();const chapApps=[];const lessonApps=[];
       if(data){const seen=new Set();data.lessons.forEach(l=>{if(!seen.has(l.chapter)){seen.add(l.chapter);chapApps.push(['📖 فصل '+l.chapter+': '+l.titleAr,'📖 Chapter '+l.chapter+': '+l.titleEn,()=>drawLesson(l)]);}
         lessonApps.push(['🦵 '+l.id+' '+l.titleAr,'🦵 '+l.id+' '+l.titleEn,()=>drawLesson(l)]);});}
-      const motionApps=MOTION_MOVES.map(m=>['💪 '+m.en,'💪 '+m.en,()=>startMuscleMotion(m.id)]);const extraApps=Object.keys(LAB_EXTRA).map(k=>[LAB_EXTRA[k].ar,LAB_EXTRA[k].en,()=>startLabExtra(k)]);const apps=[['🩸 رحلة الدم','Blood journey',()=>drawBloodJourney()],['🎯 مركز الامتحان','Exam command',()=>drawExamCommand()],['⌨️ اكتب الاسم','Type name',()=>startTypeGame()],['🎓 درس موجّه','Guided lesson',()=>startGuidedLesson()],['🩺 حالة مريض','Patient case',()=>startCaseGame()],['💪 عضلات أثناء العمل','Muscles in motion',()=>startMuscleMotion()],['🦵 الطرف السفلي','Lower limb',()=>drawLower()],['🏆 تحديات وتركيز','Challenges & focus',()=>startChallengeHub()],['🛠 اصنع تطبيقك','Build your own',()=>startBuildOwn()],['📝 امتحانات جاهزة','Ready exams',()=>startReadyExam()],...extraApps,...sysApps,...chapApps,...motionApps,...lessonApps];
+      const motionApps=[]; /* v10: 64 movements live in the grouped select inside Muscles in motion, not as 64 buttons */const extraApps=Object.keys(LAB_EXTRA).map(k=>[LAB_EXTRA[k].ar,LAB_EXTRA[k].en,()=>startLabExtra(k)]);const apps=[['🩸 رحلة الدم','Blood journey',()=>drawBloodJourney()],['🎯 مركز الامتحان','Exam command',()=>drawExamCommand()],['⌨️ اكتب الاسم','Type name',()=>startTypeGame()],['🎓 درس موجّه','Guided lesson',()=>startGuidedLesson()],['🩺 حالة مريض','Patient case',()=>startCaseGame()],['الحركة المتناسقة','Coordinated movement',()=>openHbdStudio()],['🦵 الطرف السفلي','Lower limb',()=>drawLower()],['🏆 تحديات وتركيز','Challenges & focus',()=>startChallengeHub()],['🛠 اصنع تطبيقك','Build your own',()=>startBuildOwn()],['📝 امتحانات جاهزة','Ready exams',()=>startReadyExam()],...extraApps,...sysApps,...chapApps,...motionApps,...lessonApps];
       showAstraCard5228(L('🧪 مختبر طبي — '+apps.length+' تطبيقًا مصغرًا','🧪 Medical lab — '+apps.length+' mini apps'),h('div',{class:'an-act'},...apps.map(a=>h('button',{class:'an-chip',type:'button',onclick:a[2]},lt(a[0],a[1])))),
       h('div',{class:'small muted'},L(apps.length+' مدخلًا طبيًا حقيقيًا (أنظمة+فصول+حركات+تطبيقات مميزة+142 درسًا) مقابل 158 تطبيقًا عامًا عند Astra — كل مدخل يفتح محتوى فعليًا مربوطًا بمرجعك.','Real medical entries (systems+chapters+motions+142 lessons) vs Astra 158 general apps — every entry opens actual reference-linked content.')));}
     // v5.235 Build-your-own: compose a mini-app from reference lessons
@@ -3546,12 +3758,12 @@ async function render(root) {
         h('button',{type:'button',onclick:async()=>{try{await navigator.clipboard.writeText(report());toast(L('نُسخ التقرير','Report copied'),'ok');}catch(e){toast(report(),'ok');}}},L('انسخ التقرير','Copy report'))),
       h('div',{class:'small muted'},L('المجموعات والتقارير محلية على جهازك؛ لا رفع ولا مشاركة تلقائية، ولا ترتيب وهمي.','Groups and reports stay local; no automatic upload or sharing, and no fake leaderboard.')));
       render();renderGroups();paintFocus();}
-    if (window.__apexPendingMotion) { const pm = window.__apexPendingMotion; window.__apexPendingMotion = null; setTimeout(() => startMuscleMotion(pm), 60); }
+    if (window.__apexPendingMotion) { window.__apexPendingMotion = null; /* old atlas motion closed 2026-12-30: pending requests are dropped, never played */ }
     window.__apexHeart240 = { open: function () { open('cardiovascular', 'heart'); var pump = function () { var A = window.__anatomy; return (A && A.startHeartPump) ? A.startHeartPump({}) : startHeartPump({}); }; var r = pump(); if (r && r.ok) return r; var tries = 0; var iv = setInterval(function () { var rr = pump(); if ((rr && rr.ok) || ++tries > 240) clearInterval(iv); }, 250); return { ok: true, pending: true }; } };
-    window.__anatomy = { get parts() { return parts; }, choose, cam, goto, frameAll: () => goto({ yaw: 0, pitch: 0.12, dist: fitDist(), t: allB.c.slice() }), frameSel: () => { if (sel >= 0) goto({ yaw: cam.yaw, pitch: cam.pitch, dist: Math.max(0.4, Math.min(3.4, parts[sel].radius * (innerWidth < 760 ? 6.4 : 5.2))), t: centerOf(parts[sel]).slice() }); }, tap, focusJoint, openSystem: open, fitDist, get bounds() { return allB; }, orient: M.orient || null, setLabels: (v) => { labelsOn = !!v; dirty = true; }, get labelsOn() { return labelsOn; }, get sel() { return sel; }, get selBonePart() { return selBonePart; }, labelCount: () => labPool.filter((d) => !d.hidden).length, pickHit, surfaceAnchorAt, get selAnchor() { return selAnchor; }, pins: () => pins.map((x) => ({ ...x })), get pinMode() { return pinMode; }, togglePinMode, boneMax: () => boneMax, coloredParts: () => (sel >= 0 ? bonePartLabels(parts[sel]).length : 0), get hl() { return hlSet ? [...hlSet] : null; }, startQuiz, startTypeGame, startGuidedLesson, startCaseGame, startMuscleMotion, startLabApps, startLabExtra, LAB_EXTRA, startBuildOwn, startReadyExam, startLanguages, startChallengeHub, startHeartPump, stopHeartPump, heartState, setHeartRate: (bpm) => { heart.bpm = Math.max(40, Math.min(140, Number(bpm) || 72)); dirty = true; return heartState(); }, setHeartPlaying: (v) => { heart.playing = v ? 1 : 0; dirty = true; return heartState(); }, setHeartPhase: (v) => { heart.phase = ((Number(v) || 0) % 1 + 1) % 1; heart.t = heart.phase; dirty = true; return heartState(); }, setBloodShow: (k, v) => { if (k in heart.show) heart.show[k] = v ? 1 : 0; dirty = true; return heartState(); }, highlightHeartStation, startSkeletonAlive: () => { if (!applySkeletonWeights()) return { ok: false }; heart.on = 0; heart.playing = 0; heart.skelOn = 1; dirty = true; return skeletonState(); }, stopSkeletonAlive: () => { heart.skelOn = 0; dirty = true; return skeletonState(); }, skeletonState, clearHeartHighlight: () => { hlSet = null; heart.stationHl = 0; dirty = true; return heartState(); }, setHeartLoad: (edv, esv) => { heart.edv = Math.max(60, Math.min(200, Number(edv) || 120)); heart.esv = Math.max(20, Math.min(heart.edv - 5, Number(esv) || 50)); dirty = true; return heartState(); }, get quiz() { return quiz; }, motionState: () => ({ ...motion, wsum: batches.reduce((a,b)=>a+(b.motArr?Array.from(b.motArr).filter((_,i)=>i%4===0).reduce((x,y)=>x+y,0):0),0), batches: batches.length }), frameMs: () => frameEma, dpr: () => dprScale, upgrade, setLayer, layers: () => ({ ...layerOn }),
-      setColorMode: (mode) => { let n = 0; for (const p of parts) { if (!p._origColor) p._origColor = (p.color || [0.85,0.83,0.78]).slice(0,3); const c = window.ApexStudioColor ? window.ApexStudioColor(p, mode) : null; if (c) { p.color = c; n++; } } if (n) { buildBatches(); dirty = true; } return n; }, snapshot: snapshot3d, stats: () => ({ parts: parts.length, tris: totalTris, drawCalls, batches: batches.length, frameMs: frameEma, fps: frameEma > 0 ? 1000 / frameEma : 0, dpr: dprScale, quality, labelCap }),
+    window.__anatomy = { get parts() { return parts; }, choose, cam, goto, frameAll: () => goto({ yaw: 0, pitch: 0.12, dist: fitDist(), t: allB.c.slice() }), frameSel: () => { if (sel >= 0) goto({ yaw: cam.yaw, pitch: cam.pitch, dist: Math.max(0.4, Math.min(3.4, parts[sel].radius * (innerWidth < 760 ? 6.4 : 5.2))), t: centerOf(parts[sel]).slice() }); }, tap, focusJoint, openSystem: open, fitDist, get bounds() { return allB; }, orient: M.orient || null, setLabels: (v) => { labelsOn = !!v; dirty = true; }, get labelsOn() { return labelsOn; }, get sel() { return sel; }, get selBonePart() { return selBonePart; }, labelCount: () => labPool.filter((d) => !d.hidden).length, pickHit, surfaceAnchorAt, get selAnchor() { return selAnchor; }, pins: () => pins.map((x) => ({ ...x })), get pinMode() { return pinMode; }, togglePinMode, boneMax: () => boneMax, coloredParts: () => (sel >= 0 ? bonePartLabels(parts[sel]).length : 0), get hl() { return hlSet ? [...hlSet] : null; }, setHighlight: (idxs) => { hlSet = idxs && idxs.length ? new Set(idxs) : null; dirty = true; return hlSet ? hlSet.size : 0; }, startQuiz, startTypeGame, startGuidedLesson, startCaseGame, startMuscleMotion, startLabApps, startLabExtra, LAB_EXTRA, startBuildOwn, startReadyExam, startLanguages, startChallengeHub, startHeartPump, stopHeartPump, heartState, setHeartRate: (bpm) => { heart.bpm = Math.max(40, Math.min(140, Number(bpm) || 72)); dirty = true; return heartState(); }, setHeartPlaying: (v) => { heart.playing = v ? 1 : 0; dirty = true; return heartState(); }, setHeartPhase: (v) => { heart.phase = ((Number(v) || 0) % 1 + 1) % 1; heart.t = heart.phase; dirty = true; return heartState(); }, setBloodShow: (k, v) => { if (k in heart.show) heart.show[k] = v ? 1 : 0; dirty = true; return heartState(); }, highlightHeartStation, startSkeletonAlive: () => { if (!applySkeletonWeights()) return { ok: false }; heart.on = 0; heart.playing = 0; heart.skelOn = 1; dirty = true; return skeletonState(); }, stopSkeletonAlive: () => { heart.skelOn = 0; dirty = true; return skeletonState(); }, skeletonState, clearHeartHighlight: () => { hlSet = null; heart.stationHl = 0; dirty = true; return heartState(); }, setHeartLoad: (edv, esv) => { heart.edv = Math.max(60, Math.min(200, Number(edv) || 120)); heart.esv = Math.max(20, Math.min(heart.edv - 5, Number(esv) || 50)); dirty = true; return heartState(); }, get quiz() { return quiz; }, motionState: () => ({ ...motion, segQ: undefined, segT: undefined, skeleton: undefined, world: motion.world ? Object.fromEntries(Object.entries(motion.world).map(([k, T]) => [k, { q: T.q.map(v => +v.toFixed(4)), t: T.t.map(v => +v.toFixed(4)) }])) : null, wsum: batches.reduce((a,b)=>a+(b.motArr?Array.from(b.motArr).filter((_,i)=>i%4===0).reduce((x,y)=>x+y,0):0),0), batches: batches.length, segW: batches.flatMap((b)=>b.segs.filter((sg)=>/radius|flexor carpi radialis|antebrachial fascia|biceps brachii/i.test(parts[sg.pi]?.en||'')).map((sg)=>{let mx=0;for(let v=0;v<sg.vc;v++)mx=Math.max(mx,b.motArr[(sg.v0+v)*4]);return {en:parts[sg.pi].en,side:parts[sg.pi].side||'',w:+mx.toFixed(2)};})) }), frameMs: () => frameEma, dpr: () => dprScale, upgrade, setLayer, layers: () => ({ ...layerOn }),
+      setColorMode: (mode) => { let n = 0; for (const p of parts) { if (!p._origColor) p._origColor = (p.color || [0.85,0.83,0.78]).slice(0,3); const c = window.ApexStudioColor ? window.ApexStudioColor(p, mode) : null; if (c && (!p.color || Math.abs(c[0]-p.color[0])>0.004 || Math.abs(c[1]-p.color[1])>0.004 || Math.abs(c[2]-p.color[2])>0.004)) { p.color = c; n++; } } if (n) { buildBatches(); dirty = true; } return n; } /* perf: no full GPU rebuild when colours already match */, snapshot: snapshot3d, stats: () => ({ parts: parts.length, tris: totalTris, drawCalls, batches: batches.length, frameMs: frameEma, fps: frameEma > 0 ? 1000 / frameEma : 0, dpr: dprScale, quality, labelCap }),
       timing: () => ({ ...timing }), searchGlobal, dispose, setLoadStatus, pickAt, cube: cubeWrap, get hover() { return hover; },
-      projectPart: (i) => project(centerOf(parts[i])), setExplode: (v) => { explode = explodeTarget = Math.max(0, Math.min(1, Number(v) || 0)); explodeSlider.value = String(Math.round(explode * 100)); dirty = true; return explode; }, get explode() { return explode; }, searchLocal: (qq) => { const t0 = performance.now(); const hits = parts.filter((p) => fuzzyScore(qq, p.searchKey) >= 50); return { hits: hits.length, ms: performance.now() - t0 }; }, fuzzyScore, setClip: (on, frac, axis) => { clipOn = !!on; if (frac != null) clipFrac = Math.max(0, Math.min(1, Number(frac))); if (axis != null) clipAxis = Math.max(0, Math.min(2, Number(axis) | 0)); dirty = true; return { clipOn, clipFrac, clipAxis }; }, get clip() { return { clipOn, clipFrac, clipAxis }; }, setLayerOpacity: (k, v) => { layerOpacity[k] = Math.max(0.05, Math.min(1, Number(v))); if (k === curSys) { opSlider.value = String(Math.round(layerOpacity[k] * 100)); opVal.textContent = opSlider.value + '%'; } dirty = true; return layerOpacity[k]; }, get curSys() { return curSys; }, oiFor, oiEndpoints, get oiShow() { return oiShow; }, oiContract /* v5.236 */, layerOpacity: () => ({ ...layerOpacity }), openRegion, exitRegion, get regionId() { return regionId; }, regionState: () => ({ id: regionId, sysOff: [...regionSysOff], sideOff: [...regionSideOff], partOff: [...regionPartOff], visible: parts.filter((p) => p.visible).length }) };
+      projectPart: (i) => project(centerOf(parts[i])), setExplode: (v) => { explode = explodeTarget = Math.max(0, Math.min(1, Number(v) || 0)); explodeSlider.value = String(Math.round(explode * 100)); dirty = true; return explode; }, get explode() { return explode; }, searchLocal: (qq) => { const t0 = performance.now(); const hits = parts.filter((p) => fuzzyScore(qq, p.searchKey) >= 50); return { hits: hits.length, ms: performance.now() - t0 }; }, fuzzyScore, setClip: (on, frac, axis) => { clipOn = !!on; if (frac != null) clipFrac = Math.max(0, Math.min(1, Number(frac))); if (axis != null) clipAxis = Math.max(0, Math.min(2, Number(axis) | 0)); dirty = true; return { clipOn, clipFrac, clipAxis }; }, get clip() { return { clipOn, clipFrac, clipAxis }; }, setLayerOpacity: (k, v) => { layerOpacity[k] = Math.max(0.05, Math.min(k === 'skin' ? 0.3 : 1, Number(v))); /* skin cap: presets/show-all/restore can never make skin opaque; only the explicit opacity slider (direct assignment) may raise it */ if (k === curSys) { opSlider.value = String(Math.round(layerOpacity[k] * 100)); opVal.textContent = opSlider.value + '%'; } dirty = true; return layerOpacity[k]; }, get curSys() { return curSys; }, oiFor, oiEndpoints, get oiShow() { return oiShow; }, openHbdStudio, hasPartExact, openPartByName, layerOpacity: () => ({ ...layerOpacity }), openRegion, exitRegion, get regionId() { return regionId; }, regionState: () => ({ id: regionId, sysOff: [...regionSysOff], sideOff: [...regionSideOff], partOff: [...regionPartOff], visible: parts.filter((p) => p.visible).length }) };
     if (pendingSelect) { const nm = pendingSelect; pendingSelect = null; const hit = parts.find((p) => p.name === nm) || parts.find((p) => (p.en || '').toLowerCase() === String(nm).toLowerCase().replace(/ \(right\)| \(left\)/, '')); if (hit) choose(hit.i, true); }
   }
 }

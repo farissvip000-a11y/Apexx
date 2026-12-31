@@ -270,17 +270,36 @@ async function registerSW() {
   const idle = window.requestIdleCallback || ((f) => setTimeout(f, 300));
   idle(async () => {
     try {
-      const reg = await navigator.serviceWorker.register('service-worker.js') /* v5.416 data: default updateViaCache lets the hourly check reuse HTTP cache/304 instead of re-downloading service-worker.js (~24KB gz) on every open */;
+      const reg = (await navigator.serviceWorker.getRegistration()) || await navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' }) /* v10 old-browser conflict: head script already registered; reuse it, one registration owner */ /* v10 delivery fix (Fariss «ما وصلني» 2026-12-29): GitHub Pages serves service-worker.js with HTTP cache, so the default updateViaCache hid same-day publishes for minutes; 'none' makes every check ask the network (SW ~26KB gz, throttled below). */;
       // v5.364 data fix (Fariss): reg.update() with updateViaCache:'none'
       // re-downloads service-worker.js (~45KB) on EVERY app return/reconnect.
       // Throttle to once per hour (v5.391 data-quiet); a fresh publish is still found on
       // the next open after the window, and the banner path is unchanged.
       const check = () => { try { const last = +localStorage.getItem('apex-sw-check-at') || 0;
-        if (Date.now() - last < 300000) return; /* v10 names fix: hourly throttle kept Fariss on the pre-fix shell after same-day publishes («ما اتعالجت»); 5min + default updateViaCache = 304-cheap */ localStorage.setItem('apex-sw-check-at', String(Date.now())); } catch (e) {}
+        if (Date.now() - last < 60000) return; /* v10 delivery fix: 5min throttle + HTTP-cached SW script kept Fariss on the old shell after publishes («ما وصلني»); 60s + updateViaCache:'none' */ localStorage.setItem('apex-sw-check-at', String(Date.now())); } catch (e) {}
         reg.update().catch(() => {}); };
       check(); // v5.215: Fariss stayed on a stale shell; check now, on reconnect, and on return to the app
       window.addEventListener('online', check);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      // v10 delivery fix 3: while the app stays open (PWA resume never
+      // re-navigates), probe a ~40-byte build.json every 3 minutes and
+      // only pay the ~26KB SW-script check when the build actually
+      // changed. Cache-busting query defeats the Pages edge cache; the
+      // SW fetch handler lets probe= requests straight to network.
+      const myBuild = (document.querySelector('meta[name="apex-build"]') || {}).content || '';
+      const probe = async () => { if (document.hidden) return; /* v10 delivery fix 4: navigator.onLine is false on Fariss Android while online (proven v5.416) — gating the probe on it silently disabled update discovery on his phone */
+        try { const r = await fetch('build.json?probe=' + Date.now(), { cache: 'no-store' });
+          if (!r.ok) return; const j = await r.json();
+          if (j && j.build && myBuild && j.build !== myBuild) { try { localStorage.removeItem('apex-sw-check-at'); } catch (e) {} check(); }
+        } catch (e) {} };
+      /* .43 Fariss «.42 ما وصلني»: probe every minute (40 bytes) and on
+         every return path — focus/pageshow/online — so a publish lands
+         in one update without closing the app or waiting 3 minutes. */
+      probe(); setInterval(probe, 60000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) probe(); });
+      window.addEventListener('focus', probe);
+      window.addEventListener('pageshow', probe);
+      window.addEventListener('online', probe);
       const conn = navigator.connection || {};
       const autoLargeAllowed = !conn.saveData && (conn.type === 'wifi' || conn.type === 'ethernet') && !/(^|-)(slow-2g|2g|3g)$/.test(conn.effectiveType || '');
       window.__apexAutoLargeAllowed = autoLargeAllowed;
@@ -295,9 +314,12 @@ async function registerSW() {
         if (!w) return;
         w.postMessage({ type: 'apex-cache-optional', verifyOnly: !autoLargeAllowed });
         w.postMessage({ type: 'apex-cache-anatomy', verifyOnly: !autoLargeAllowed });
+        w.postMessage({ type: 'apex-cache-movement' }); /* .44: movement core resumable background, never blocks update */
+        w.postMessage({ type: 'apex-cache-critical' }); /* .45: all critical resumable background; shell-only activation */
       };
-      sendCacheMsgs();
-      navigator.serviceWorker.addEventListener('controllerchange', sendCacheMsgs, { once: true });
+      /* .46 ROOT: background cache downloads fired on every open and saturated Fariss's 2-3KB/s Zain link, starving the update install (.39 stuck through .45). Update check/probe run FIRST; background starts after 90s. */
+      setTimeout(sendCacheMsgs, 90000);
+      navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(sendCacheMsgs, 90000), { once: true });
       // v5.256: handshake update. The new worker announces
       // 'apex-update-ready'; this page holds it ('apex-update-hold') and
       // shows the banner with the exact version. Pages without this
@@ -326,21 +348,21 @@ async function registerSW() {
       };
       navigator.serviceWorker.addEventListener('message', (e) => {
         if (e.data && e.data.type === 'apex-update-ready' && e.source) {
-          try { e.source.postMessage({ type: 'apex-update-hold' }); } catch (err) {}
-          showUpdateBanner(e.source, e.data.version);
+          // v10 delivery fix 3: never hold the new worker for a banner
+          // tap (Fariss «ما وصلني لسه»); accept immediately, reload is
+          // deferred only while an exam/recording is busy.
+          apexUpdateAccepted = true;
+          try { e.source.postMessage({ type: 'apex-skip-waiting' }); } catch (err) {}
         }
       });
-      if (reg.waiting && navigator.serviceWorker.controller) { showUpdateBanner(reg.waiting, null); const w8 = reg.waiting; setTimeout(() => { if (document.getElementById('apex-update-banner')) { apexUpdateAccepted = true; w8.postMessage({ type: 'apex-skip-waiting' }); } }, 8000); }
+      if (reg.waiting && navigator.serviceWorker.controller) { apexUpdateAccepted = true; try { reg.waiting.postMessage({ type: 'apex-skip-waiting' }); } catch (e) {} }
       reg.addEventListener('updatefound', () => {
         const w = reg.installing; if (!w) return;
-        w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(w, null); });
+        w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) { apexUpdateAccepted = true; try { w.postMessage({ type: 'apex-skip-waiting' }); } catch (e) {} } });
       });
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (apexUpdateAccepted) { safeReload(); return; }
-        // Worker self-activated (migration path): reload once so the new
-        // shell takes over instead of running the old page indefinitely.
-        if (hadController) { try { if (!sessionStorage.getItem('apex-sw-reloaded')) { sessionStorage.setItem('apex-sw-reloaded', '1'); safeReload(); } } catch (e) { safeReload(); } }
-      });
+      /* v10 old-browser conflict: reload on controllerchange is owned
+         solely by the index head script (exam/recording deferral there);
+         apex-core no longer competes with its own reload handler. */
       // Post-update notice with exact version (identity proof after reopen).
       try {
         const ctrl = navigator.serviceWorker.controller;
@@ -348,6 +370,20 @@ async function registerSW() {
           const ch = new MessageChannel();
           ch.port1.onmessage = (e) => {
             const ver = e.data && e.data.version; if (!ver) return;
+            /* .35 actual-build self-display + visible install failure:
+               About reads this; a failed update is never silent again. */
+            window.__apexBuildActual = { shell: myBuild, sw: ver,
+              complete: !!(e.data && e.data.complete),
+              installError: (e.data && e.data.installError) || null };
+            const ie = e.data && e.data.installError;
+            if (ie && ie.version && ie.version !== ver && !document.getElementById('apex-install-error')) {
+              const ar0 = getLang() === 'ar';
+              const bar0 = h('div', { id: 'apex-install-error', role: 'alert' },
+                h('span', null, ar0 ? ('فشل تثبيت تحديث ' + ie.version + ' — لسه على ' + ver + '. السبب: ' + String(ie.error || '').slice(0, 120)) : ('Update ' + ie.version + ' failed to install — still on ' + ver + '.')),
+                h('button', { class: 'btn', type: 'button', onclick: () => { bar0.remove(); check(); } }, ar0 ? 'إعادة محاولة التحديث' : 'Retry update'),
+                h('button', { class: 'apex-update-x', type: 'button', 'aria-label': ar0 ? 'إغلاق' : 'Close', onclick: () => bar0.remove() }, '✕'));
+              document.body.append(bar0);
+            }
             const seen = localStorage.getItem('apex-sw-seen-version');
             localStorage.setItem('apex-sw-seen-version', ver);
             // Migration from a pre-handshake page never stored `seen`;
@@ -1398,13 +1434,27 @@ function ensureSplitButton(view) {
   // v5.364 freeze lesson) and re-add.
   if (__splitBtnMo) __splitBtnMo.disconnect();
   let queued = false;
-  __splitBtnMo = new MutationObserver(() => {
-    // sections rebuild their own head/nav after render (anatomy studio,
-    // chat): watch subtree, but only act when the button is actually gone
+  __splitBtnMo = new MutationObserver((muts) => {
+    /* perf (Fariss lag): ignore churn inside the anatomy stage/canvas
+       and label layer — the split button never lives there, and scanning
+       #view on every frame mutation hung the main viewer buttons. */
+    /* perf root (Fariss buttons hang .28): only structural arrivals that
+       can drop/move the split button matter; drawer/label/card churn
+       must never scan #view or force layout (getBoundingClientRect). */
+    let relevant = false;
+    for (const m of muts) {
+      for (const n of [...m.addedNodes, ...m.removedNodes]) {
+        if (n.nodeType !== 1) continue;
+        if (n.matches('.apex-split-open,.an-top,.page-head,.an-root,#view') ||
+            n.querySelector('.apex-split-open,.an-top,.page-head')) { relevant = true; break; }
+      }
+      if (relevant) break;
+    }
+    if (!relevant || queued) return;
     const cur = document.getElementById('view') || view;
     const curBtn = cur.querySelector('.apex-split-open');
-    if (queued || cur.querySelector('.doc-split')) return;
-    if (curBtn && !(cur.querySelector('.an-top') && curBtn.getBoundingClientRect().width === 0)) return;
+    if (cur.querySelector('.doc-split')) return;
+    if (curBtn && curBtn.isConnected && !curBtn.closest('[hidden]')) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; ensureSplitButton(document.getElementById('view') || view); });
   });
@@ -1412,9 +1462,9 @@ function ensureSplitButton(view) {
   // node itself, which orphaned a view-only observer (button vanished)
   __splitBtnMo.observe(document.getElementById('main') || view, { childList: true, subtree: true });
   const existingSplit = view.querySelector('.apex-split-open');
-  if (existingSplit) { // anatomy studio hides .an-nav: move button to visible studio top bar
+  if (existingSplit) { // move button to visible studio top bar
     const top = view.querySelector('.an-top');
-    if (top && !top.contains(existingSplit) && existingSplit.getBoundingClientRect().width === 0) top.appendChild(existingSplit);
+    if (top && !top.contains(existingSplit) && existingSplit.closest('[hidden]')) top.appendChild(existingSplit); /* perf: no layout read */
     return;
   }
   if (view.querySelector('.doc-split')) return; // reader/player has its own
@@ -1429,12 +1479,12 @@ function ensureSplitButton(view) {
   const slot = view.querySelector('.page-head') ||
                view.querySelector('.apex-mindstudio-bar') ||
                view.querySelector('.hero .row') || view.querySelector('.an-top') ||
-               view.querySelector('.an-nav .an-bar') || view.querySelector('.an-nav') ||
+               
                view.querySelector('.apex-chat-head') || view.querySelector('.axc-head') ||
                view.querySelector('.vt-head') || view.querySelector('.anm-head') ||
                view.querySelector('.crumbs');
   if (slot) slot.appendChild(b);
-  else { b.classList.add('apex-split-float'); view.appendChild(b); }
+  else { const bar=document.createElement('div'); bar.className='apex-section-bar'; bar.appendChild(b); view.insertBefore(bar, view.firstChild); } /* Fariss 2026-12-29: only Zolai floats — split lives in a static bar */
 }
 
 
@@ -1486,10 +1536,17 @@ async function render() {
     return;
   }
   current = name; onNav(name);
+  if (name === 'anatomy') { /* Fariss video: never a blank screen while apex-vt.js loads */
+    const ar = document.documentElement.lang === 'ar';
+    const f0 = freshView(document.getElementById('view'));
+    const box = document.createElement('div'); box.className = 'card an-loading'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
+    box.innerHTML = '<p>' + (ar ? 'جارٍ تحميل التشريح…' : 'Loading anatomy…') + '</p><div class="an-prog"><i style="width:35%"></i></div>';
+    f0.append(box);
+  }
   try {
     const mod = await ROUTES[name]();
     if (current !== name) return;
-    const fresh = freshView(view);
+    const fresh = freshView(document.getElementById('view')); /* loading paint may have replaced #view */
     const res = await mod.render(fresh, { args, params });
     if (typeof res === 'function') cleanup = res;
     try { ensureSplitButton(fresh); } catch (e) { console.warn(e); } // v5.410 split button; v5.411: a split-button fault must never kill the section (home getLang crash)

@@ -18,7 +18,13 @@
   }
   function ensureSpotterToggle() {
     var host = document.getElementById('decisive-spotter');
-    if (!host || host.dataset.v5234) return;
+    if (!host) return;
+    if (host.dataset.v5234) { /* bar may land after the toggle: move in-flow */
+      var tgl = document.querySelector('.an-spotter-toggle');
+      var bar0 = host.closest('.an-root')?.querySelector(':scope > .apex-section-bar');
+      if (tgl && bar0 && tgl.parentElement !== bar0) bar0.appendChild(tgl);
+      return;
+    }
     host.dataset.v5234 = '1';
     host.hidden = true; // training station is a sheet on demand, never squeezes the model
     var root = host.closest('.an-root') || host.parentElement;
@@ -34,14 +40,11 @@
       b.textContent = host.hidden ? (ar ? '🎯 محطة التدريب' : '🎯 Training station')
         : (ar ? '✕ إغلاق المحطة' : '✕ Close station');
     };
-    root.appendChild(b);
-    if (!root.querySelector('.an-exit')) {
-      var x = document.createElement('button');
-      x.type = 'button'; x.className = 'an-chip an-exit';
-      x.textContent = ar ? '✕ خروج' : '✕ Exit';
-      x.onclick = function () { location.hash = '#/today'; };
-      root.appendChild(x);
-    }
+    /* Fariss 2026-12-30 screen use: Zolai is the only floating
+       button — the spotter toggle lives in the in-flow section bar
+       beside split, costing zero model height. */
+    var bar = root.querySelector(':scope > .apex-section-bar');
+    (bar || root).appendChild(b);
   }
   // Display-layer contract: null/undefined/NaN never reach the student.
   function scrub(node) {
@@ -56,13 +59,20 @@
   }
   var readerOn = false;
   var mo = new MutationObserver(function (muts) {
+    var anatomy = document.body.classList.contains('anatomy-route');
     for (var i = 0; i < muts.length; i++) {
       var m = muts[i];
+      /* perf: skip stage/canvas churn; spotter/floaters once per batch,
+         not once per mutation record (was hanging viewer buttons) */
+      if (m.target && m.target.closest && m.target.closest('.an-stage,.an-tray,.an-drawer,canvas')) continue;
       if (m.type === 'childList') m.addedNodes.forEach(scrub);
-      if (document.body.classList.contains('anatomy-route')) { ensureSpotterToggle(); hideFloaters(); }
     }
+    var addedRelevant = muts.some(function (m) { return [...m.addedNodes].some(function (n) {
+      return n.nodeType === 1 && (n.matches('.an-root,#apex-ai-fab,.fp-root,#apex-excellence-fab,#apex233-btn,.pdf-viewer,.ppt-viewer') ||
+        n.querySelector('.an-root,#apex-ai-fab,.fp-root,#apex-excellence-fab,#apex233-btn,.pdf-viewer,.ppt-viewer')); }); });
+    if (anatomy && addedRelevant) { ensureSpotterToggle(); hideFloaters(); }
     // Phase2: floaters never cover PDF/PPT reader content; restore on exit.
-    var r = !!document.querySelector('.pdf-viewer,.ppt-viewer');
+    var r = addedRelevant && !!document.querySelector('.pdf-viewer,.ppt-viewer'); /* perf: no reader scan per batch */
     if (r) { readerOn = true; hideFloaters(); }
     else if (readerOn) { readerOn = false; syncRoute(); }
   });

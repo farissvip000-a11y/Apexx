@@ -1,0 +1,24 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const api = require('../apex-muse.js');
+const js = readFileSync(new URL('../apex-muse.js', import.meta.url), 'utf8');
+const gen = readFileSync(new URL('../apex-generate.js', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const sw = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
+let pass = 0, fail = 0;
+const t = (name, ok) => { ok ? pass++ : fail++; console.log((ok ? 'PASS' : 'FAIL'), name); };
+t('SW 5.386', sw.includes("SW_VERSION = '5.386'"));
+t('script versions', html.includes('apex-muse.js?v=5.386') && html.includes('apex-generate.js?v=5.386'));
+t('full fingerprint <=64MB', api.fingerprintPlan(1024).mode === 'full');
+t('sampled fingerprint >64MB', api.fingerprintPlan(100 * 1024 * 1024).mode === 'sample'
+  && api.fingerprintPlan(100 * 1024 * 1024).ranges.length === 3);
+t('ref marker', api.fileRefMarker('abc123', 'a.pdf', 10, true).startsWith('[APEX-FILE-REF sha256=abc123'));
+t('first-send marker', api.fileRefMarker('abc123', 'a.pdf', 10, false).startsWith('[APEX-FILE sha256=abc123'));
+t('ask tries ref before upload', js.includes('tryFileRef(refMsg, sha)') && js.includes('attachment_ref_only: true'));
+t('miss falls back to one full send', js.includes("r.error === 'file_ref_not_found'") && js.includes('postMessageChunked(msg, opts.onProgress)'));
+t('chat upload ref-first absolute', js.includes('tryFileRef(head, sha)') && js.includes('NEVER fall back to full'));
+t('registry remembered', js.includes('apex-muse-file-refs-v1') && js.includes('rememberFileRef(sha'));
+t('status tells Fariss zero upload', js.includes('صفر رفع للملف'));
+t('generate center explains once-only', gen.includes('مرة واحدة فقط'));
+console.log(pass + '/' + (pass + fail)); process.exit(fail ? 1 : 0);

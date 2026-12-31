@@ -1,4 +1,4 @@
-/* APEX SOCIAL — Phase 1 client: Google sign-in, profiles, friends, notifications.
+/* APEX SOCIAL (v5.149) — Phase 1 client: Google sign-in, profiles, friends, notifications.
  * Optional module: loads only when the user opens it (see index.html).
  * No external libraries: plain fetch to Supabase Auth and PostgREST RPC.
  * Uses the ANON key only. Never put the service_role key here. */
@@ -6,8 +6,14 @@
   'use strict';
   if (window.ApexSocial) return;
 
-  var LS = { session: 'apex_social_session', verifier: 'apex_social_verifier', queue: 'apex_social_queue' };
-  var QUEUED = { send_friend_request: 1, respond_request: 1, cancel_request: 1, remove_friend: 1 };
+  var LS = { session: 'apex_social_session', verifier: 'apex_social_verifier', queue: 'apex_social_queue', muted: 'apex_social_muted' };
+  // Actions that are safe to send later: friend/block actions (idempotent server-side) + chat sends
+  // (each carries a client id so a retry can never create a second copy).
+  var QUEUED = { send_friend_request: 1, respond_request: 1, cancel_request: 1, remove_friend: 1, block_user: 1, unblock_user: 1, send_dm: 1, send_tribe_msg: 1, send_group_msg: 1 };
+  var MSG_FNS = { send_dm: 1, send_tribe_msg: 1, send_group_msg: 1 };
+  var MAX_MSG = 1000; // mirrors the textarea maxlength; enforced again before send/queue
+  var MAX_AVATAR_IN = 10 * 1024 * 1024; // reject huge inputs before decoding them
+  var QUEUE_MAX = 100;
   var BUCKET = 'avatars';
 
   var S = {
@@ -110,6 +116,10 @@
     modeHardD: ['الأسئلة الصعبة تعطي نقاطاً أكثر', 'Harder questions give more points'],
     chMode: ['نمط التحدي', 'Challenge mode'], chModeLbl: ['النمط', 'Mode'],
     chatReport: ['إبلاغ', 'Report'],
+    mute: ['كتم', 'Mute'], unmute: ['إلغاء الكتم', 'Unmute'],
+    mutedTitle: ['المكتومون', 'Muted users'], noMuted: ['لا يوجد مكتومون', 'No muted users'],
+    mutedMsg: ['رسالة من مستخدم مكتوم', 'Message from a muted user'], showAnyway: ['إظهار', 'Show'],
+    pendingMsg: ['جارٍ الإرسال…', 'Sending…'], queuedMsg: ['سيُرسل عند عودة الإنترنت', 'Will send when back online'],
     tabGroups: ['المجموعات', 'Groups'], grNew: ['مجموعة جديدة', 'New group'], grJoinCode: ['انضم بكود المجموعة', 'Join with a group code'],
     grJoin: ['انضم', 'Join'], grMy: ['مجموعاتي', 'My groups'], grNone: ['لست في مجموعة بعد', 'You are not in a group yet'],
     grSearchPh: ['ابحث عن مجموعة عامة', 'Search public groups'], grCreate: ['إنشاء المجموعة', 'Create group'],
@@ -136,6 +146,13 @@
 
   var ERR = {
     rate_limited: ['طلبات كثيرة، جرّب بعد قليل', 'Too many requests, try again later'],
+    forbidden: ['لا تملك صلاحية لهذا الإجراء', 'You do not have permission for this action'],
+    server_error: ['الخادم مشغول، حاول بعد قليل', 'Server busy, try again shortly'],
+    msg_empty: ['اكتب رسالة أولاً', 'Type a message first'],
+    msg_too_long: ['الرسالة طويلة جداً (الحد 1000 حرف)', 'Message too long (1000 characters max)'],
+    avatar_type: ['اختر صورة JPG أو PNG أو WebP', 'Choose a JPG, PNG or WebP image'],
+    avatar_dims: ['أبعاد الصورة كبيرة جداً', 'Image dimensions are too large'],
+    queue_full: ['عندك إجراءات معلّقة كثيرة، اتصل بالإنترنت أولاً', 'Too many pending actions — reconnect first'],
     username_taken: ['اسم المستخدم مستخدم بالفعل', 'Username is already taken'],
     invalid_name: ['الاسم لازم يكون بين 2 و40 حرف', 'Name must be 2 to 40 characters'],
     invalid_username: ['اسم المستخدم: أحرف إنجليزية وأرقام و_ فقط (3 إلى 20)', 'Username: English letters, digits and _ only (3-20)'],
@@ -148,6 +165,7 @@
     too_many_pending: ['عندك طلبات معلّقة كثيرة', 'Too many pending requests'],
     not_found: ['غير موجود أو تغيّر', 'Not found or changed'],
     not_authenticated: ['سجّل الدخول أولاً', 'Please sign in first'],
+    session_expired: ['انتهت الجلسة، سجّل الدخول مرة أخرى', 'Your session expired — please sign in again'],
     confirmation_required: ['اكتب DELETE للتأكيد', 'Type DELETE to confirm'],
     offline: ['لا يوجد إنترنت', 'No internet connection'],
     invalid_kind: ['نوع التحدي غير صحيح', 'Invalid challenge type'],
@@ -232,40 +250,124 @@
   function lang() { return (document.documentElement.lang || 'ar').slice(0, 2) === 'en' ? 1 : 0; }
   function t(k) { return (S[k] || [k, k])[lang()]; }
   function cfg() { return window.APEX_SOCIAL_CONFIG || {}; }
-  function enabled() { return !!(cfg().url && cfg().anonKey); }
+  function safeSupabaseUrl(v) {
+    try {
+      var u = new URL(String(v || ''));
+      return u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash && (u.pathname === '/' || u.pathname === '') ? u.origin : '';
+    } catch (e) { return ''; }
+  }
+  function enabled() { return !!(safeSupabaseUrl(cfg().url) && cfg().anonKey); }
+  // Fariss is final authority: explicit UI clicks pass approved:true; programmatic sensitive
+  // actions must confirm. This never grants server permission—RLS/RPC checks remain authoritative.
+  function requireSocialApproval(action, opts) {
+    opts = opts || {};
+    if (opts.approved === true) return true;
+    var ask = typeof opts.confirm === 'function' ? opts.confirm : (typeof confirm === 'function' ? confirm : null);
+    if (!ask || !ask(opts.message || ('تأكيد إجراء حساس: ' + action + '؟'))) throw new Error('approval_required');
+    return true;
+  }
   function session() { try { return JSON.parse(localStorage.getItem(LS.session) || 'null'); } catch (e) { return null; } }
   function saveSession(s) { if (s) localStorage.setItem(LS.session, JSON.stringify(s)); else localStorage.removeItem(LS.session); }
-  function netErr(e) { return !!(e && (e.offline || e instanceof TypeError)); }
+  function netErr(e) { return !!(e && (e.offline || e instanceof TypeError || e.name === 'TypeError')); }
   function errText(e) {
     if (netErr(e)) return ERR.offline[lang()];
     var m = e && e.message;
     if (m && ERR[m]) return ERR[m][lang()];
-    // Unknown error: show the real reason so it can be fixed (e.g. SQL not installed, bad key).
-    return t('generic') + (m ? ' [' + String(m).slice(0, 160) + ']' : '');
+    // Never echo raw server text: PostgREST/SQL messages can leak schema detail.
+    // Map by status to a friendly, safe message instead.
+    var st = e && e.status;
+    if (st === 401) return ERR.session_expired[lang()];
+    if (st === 403) return ERR.forbidden[lang()];
+    if (st === 404) return ERR.not_found[lang()];
+    if (st === 429) return ERR.rate_limited[lang()];
+    if (st >= 500) return ERR.server_error[lang()];
+    return t('generic');
+  }
+  function newCid() { return Date.now().toString(36) + '-' + randHex(6); }
+  function validateMsg(text) {
+    var body = String(text == null ? '' : text).trim();
+    if (!body) throw new Error('msg_empty');
+    if (body.length > MAX_MSG) throw new Error('msg_too_long');
+    return body;
+  }
+  function validateAvatarMeta(file) {
+    if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type || '')) throw new Error('avatar_type');
+    if (file.size > MAX_AVATAR_IN) throw new Error('avatar_too_large');
+  }
+  /* Mute is client-side (the server has no mute RPC yet): muted senders' messages are
+   * collapsed on this device and their notifications do not count toward the badge. */
+  function mutedMap() { try { return JSON.parse(localStorage.getItem(LS.muted) || '{}'); } catch (e) { return {}; } }
+  function mutedSet() { var m = mutedMap(); var u = uid(); return new Set(u && Array.isArray(m[u]) ? m[u] : []); }
+  function isMuted(id) { return !!id && mutedSet().has(id); }
+  function toggleMute(id) {
+    var u = uid(); if (!u || !id) return;
+    var m = mutedMap(); var set = new Set(Array.isArray(m[u]) ? m[u] : []);
+    if (set.has(id)) set.delete(id); else set.add(id);
+    m[u] = Array.from(set); localStorage.setItem(LS.muted, JSON.stringify(m));
   }
   function uid() {
     var s = session(); if (!s || !s.access_token) return null;
     try { return JSON.parse(atob(s.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch (e) { return null; }
   }
+  function safeSocialUrl(value, attr) {
+    var v = String(value == null ? '' : value).trim();
+    if (!v || /[\u0000-\u0020\u007f"'<>`\\]/.test(v) || v.indexOf('//') === 0) return '';
+    if (/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(v)) return (attr === 'src' || attr === 'poster') ? v : '';
+    if (attr === 'href' && /^(mailto:|tel:|#)/i.test(v)) return v;
+    try {
+      var u = new URL(v);
+      if (u.protocol !== 'https:' || u.username || u.password) return '';
+      return u.href;
+    } catch (e) { return ''; }
+  }
+  function safeSocialSrcset(value) {
+    var parts = String(value || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!parts.length || parts.length > 8) return '';
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var bits = parts[i].split(/\s+/);
+      var url = safeSocialUrl(bits[0], 'src');
+      if (!url || bits.length > 2 || (bits[1] && !/^(\d+w|\d+(\.\d+)?x)$/.test(bits[1]))) return '';
+      out.push(url + (bits[1] ? ' ' + bits[1] : ''));
+    }
+    return out.join(', ');
+  }
   function el(tag, props, kids) {
     var n = document.createElement(tag);
     if (props) Object.keys(props).forEach(function (k) {
-      var v = props[k];
+      var v = props[k]; var lk = String(k).toLowerCase();
+      if (/^on/.test(lk) || lk === 'srcdoc' || lk === 'style' || lk === 'innerhtml' || lk === 'outerhtml') return;
       if (k === 'class') n.className = v;
       else if (k === 'text') n.textContent = v;
       else if (k === 'value') n.value = v;
-      else if (k === 'on') Object.keys(v).forEach(function (ev) { n.addEventListener(ev, v[ev]); });
-      else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : String(v));
+      else if (k === 'on') Object.keys(v || {}).forEach(function (ev) { if (typeof v[ev] === 'function') n.addEventListener(ev, v[ev]); });
+      else if (lk === 'href' || lk === 'src' || lk === 'poster' || lk === 'cite' || lk === 'action' || lk === 'formaction') {
+        var safe = safeSocialUrl(v, lk === 'action' || lk === 'formaction' || lk === 'cite' ? 'href' : lk);
+        if (safe) n.setAttribute(lk, safe);
+      } else if (lk === 'srcset') {
+        var ss = safeSocialSrcset(v); if (ss) n.setAttribute('srcset', ss);
+      } else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : String(v));
     });
     (kids || []).forEach(function (c) { if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
     return n;
   }
-  function btn(label, fn, cls) { return el('button', { class: 'asx-btn' + (cls ? ' ' + cls : ''), text: label, on: { click: fn } }); }
+  function btn(label, fn, cls) {
+    var b = el('button', { class: 'asx-btn' + (cls ? ' ' + cls : ''), text: label });
+    b.addEventListener('click', function () {
+      if (b.disabled) return; // duplicate-operation guard: one run at a time
+      b.disabled = true; // synchronous lock: double-tap cannot start a second publish/delete/send
+      var r; try { r = fn(); } catch (e) { b.disabled = false; return; }
+      if (r && typeof r.then === 'function') r.then(function () { b.disabled = false; }, function () { b.disabled = false; });
+      else setTimeout(function () { b.disabled = false; }, 750);
+    });
+    return b;
+  }
   function stat(label, val) { return el('div', null, [el('b', { text: String(val) }), el('span', { class: 'asx-muted', text: label })]); }
   function labeled(label, node) { return el('label', { class: 'asx-col' }, [el('span', { class: 'asx-muted', text: label }), node]); }
   function avatarEl(url, name) {
     var a = el('div', { class: 'asx-avatar' });
-    if (url) a.appendChild(el('img', { src: url, alt: '' }));
+    var safeUrl = safeSocialUrl(url, 'src'); // https or raster data only; no credentials/svg/javascript/http
+    if (safeUrl) a.appendChild(el('img', { src: safeUrl, alt: '', referrerpolicy: 'no-referrer', loading: 'lazy' }));
     else a.textContent = (name || '?').trim().charAt(0).toUpperCase();
     return a;
   }
@@ -305,11 +407,35 @@
       return r.text().then(function (txt) {
         var j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = null; }
         if (!r.ok) {
-          var err = new Error((j && (j.message || j.msg || j.error_description || j.error)) || ('http_' + r.status));
-          err.status = r.status; throw err;
+          var code = j && (j.message || j.msg || j.error_description || j.error);
+          var err = new Error(ERR[code] ? code : ('http_' + r.status));
+          err.status = r.status;
+          var ra = parseInt(r.headers.get('retry-after'), 10);
+          if (!isNaN(ra)) err.retryAfter = ra;
+          throw err;
         }
         return j;
       });
+    }).catch(function (e) {
+      var retry = function (delay) {
+        return new Promise(function (res) { setTimeout(res, delay); }).then(function () {
+          var o2 = {}; Object.keys(o).forEach(function (k) { o2[k] = o[k]; }); o2._retried = true; return http(path, o2);
+        });
+      };
+      if (o._retried) throw e; // every automatic retry happens at most once
+      // Session expired mid-flight: refresh once and retry the request once.
+      if (e && e.status === 401 && !o.noAuth && session()) {
+        return fresh(true).then(function () { var o2 = {}; Object.keys(o).forEach(function (k) { o2[k] = o[k]; }); o2._retried = true; return http(path, o2); });
+      }
+      // Throttled: the server told us to wait, so one delayed retry is safe for any method.
+      if (e && e.status === 429) return retry(Math.min(5000, Math.max(250, (e.retryAfter || 1) * 1000)));
+      // 403 = RLS/permission deny: retrying cannot help; surface it as 'forbidden'.
+      if (e && e.status === 403) throw e;
+      // Transient gateway/network failure: retry once with backoff, idempotent requests only,
+      // so a mutation is never silently sent twice (mutations go through the offline queue).
+      var transient = e && (e.status === 502 || e.status === 503 || e.status === 504 || netErr(e));
+      if (transient && (o.idempotent || (o.method || 'GET') === 'GET')) return retry(400);
+      throw e;
     });
   }
   function store(j) {
@@ -321,18 +447,23 @@
     saveSession(s);
     return s;
   }
-  function fresh() {
+  var refreshing = null;
+  function fresh(force) {
     var s = session();
     if (!s) return Promise.resolve(null);
-    if (s.expires_at * 1000 - Date.now() > 60000) return Promise.resolve(s);
-    return http('/auth/v1/token?grant_type=refresh_token', { method: 'POST', noAuth: true, body: { refresh_token: s.refresh_token } })
+    if (!force && s.expires_at * 1000 - Date.now() > 60000) return Promise.resolve(s);
+    if (refreshing) return refreshing; // concurrent callers share one refresh
+    refreshing = http('/auth/v1/token?grant_type=refresh_token', { method: 'POST', noAuth: true, body: { refresh_token: s.refresh_token } })
       .then(store)
-      .catch(function (e) { if (e.status === 400 || e.status === 401) saveSession(null); throw e; });
+      .catch(function (e) { if (e.status === 400 || e.status === 401) { saveSession(null); throw new Error('session_expired'); } throw e; })
+      .then(function (v) { refreshing = null; return v; }, function (e) { refreshing = null; throw e; });
+    return refreshing;
   }
+  var READ_RPC = /^(list_|get_|search_|my_tribe$|tribe_ranking$|team_goal_progress$)/;
   function rpc(fn, body) {
     return fresh().then(function (s) {
       if (!s) throw new Error('not_authenticated');
-      return http('/rest/v1/rpc/' + fn, { method: 'POST', body: body || {} });
+      return http('/rest/v1/rpc/' + fn, { method: 'POST', body: body || {}, idempotent: READ_RPC.test(fn) });
     });
   }
 
@@ -352,7 +483,8 @@
     return crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)).then(function (d) {
       localStorage.setItem(LS.verifier, v);
       var back = location.origin + location.pathname;
-      location.href = cfg().url + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(back) +
+      var base = safeSupabaseUrl(cfg().url); if (!base) throw new Error('social_not_configured');
+      location.href = base + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(back) +
         '&code_challenge=' + b64url(d) + '&code_challenge_method=s256';
     });
   }
@@ -369,43 +501,136 @@
   }
   function signOut() {
     var p = session() ? http('/auth/v1/logout', { method: 'POST' }).catch(function () {}) : Promise.resolve();
-    return p.then(function () { saveSession(null); });
+    return p.then(function () { saveSession(null); clearUiState(); });
   }
 
-  /* ---------- Offline queue: only safe friend actions are queued ---------- */
-  function readQueue() { try { return JSON.parse(localStorage.getItem(LS.queue) || '[]'); } catch (e) { return []; } }
-  function writeQueue(q) { localStorage.setItem(LS.queue, JSON.stringify(q.slice(-100))); }
-  function flush() {
+  /* ---------- Offline queue v2: per-user, client ids, dedupe, ordered, crash-safe ---------- */
+  function stableKey(fn, body) {
+    var keys = Object.keys(body || {}).sort();
+    return fn + '|' + keys.map(function (k) { return k + '=' + JSON.stringify(body[k]); }).join('&');
+  }
+  function dedupeKey(item) { return MSG_FNS[item.fn] ? ('cid|' + item.cid) : stableKey(item.fn, item.body); }
+  function readQueue() {
+    var q; try { q = JSON.parse(localStorage.getItem(LS.queue) || '[]'); } catch (e) { q = []; }
+    if (!Array.isArray(q)) q = [];
+    // Migrate pre-v2 items ({fn, body} only): the session persists across the app update on the
+    // same device, so the current session is the user who queued them.
+    var u = uid(); var dirty = false;
+    q = q.map(function (it) {
+      if (!it || !QUEUED[it.fn]) { dirty = true; return null; } // tampered/legacy queue can never replay delete/admin RPCs
+      var body = it.body && typeof it.body === 'object' ? Object.assign({}, it.body) : {};
+      if (MSG_FNS[it.fn]) {
+        try { body.p_body = validateMsg(body.p_body); } catch (e) { dirty = true; return null; }
+      }
+      if (it.cid) { if (body.p_body !== (it.body || {}).p_body) dirty = true; return Object.assign({}, it, { body: body }); }
+      dirty = true;
+      return { cid: newCid(), uid: u, fn: it.fn, body: body, ts: Date.now(), tries: 0 };
+    }).filter(Boolean);
+    if (dirty) writeQueue(q);
+    return q;
+  }
+  function writeQueue(q) { localStorage.setItem(LS.queue, JSON.stringify(q.slice(-QUEUE_MAX))); }
+  function enqueue(fn, body, cid) {
+    if (!QUEUED[fn]) throw new Error('queue_not_allowed');
+    body = Object.assign({}, body || {});
+    if (MSG_FNS[fn]) body.p_body = validateMsg(body.p_body);
     var q = readQueue();
-    if (!q.length || navigator.onLine === false || !session()) return Promise.resolve(0);
-    var keep = [], done = 0;
-    return q.reduce(function (p, item) {
-      return p.then(function () {
-        return rpc(item.fn, item.body).then(function () { done++; }, function (e) {
-          if (netErr(e)) keep.push(item); // still offline: keep it
-          // any other error (already friends, rate limit...): drop; the list shows the real state
-        });
+    var item = { cid: cid || newCid(), uid: uid(), fn: fn, body: body || {}, ts: Date.now(), tries: 0 };
+    var key = dedupeKey(item);
+    // Same action queued twice (double-tap offline, retry after a crash): keep exactly one copy.
+    if (q.some(function (x) { return x.uid === item.uid && dedupeKey(x) === key; })) return item;
+    if (q.length >= QUEUE_MAX) throw new Error('queue_full');
+    q.push(item); writeQueue(q);
+    return item;
+  }
+  var flushing = false; var flushTimer = null;
+  function scheduleFlush(delayMs) {
+    if (flushTimer) return;
+    flushTimer = setTimeout(function () { flushTimer = null; flush().then(function () { if (ui.root && !ui.root.hidden && session()) return loadAll().catch(function () {}).then(render); }); }, delayMs);
+  }
+  function flush() {
+    if (flushing) return Promise.resolve(0); // never send the same queued action twice
+    var me = uid();
+    if (!me || navigator.onLine === false || !session()) return Promise.resolve(0);
+    flushing = true;
+    var done = 0;
+    var step = function () {
+      var q = readQueue();
+      // Cross-user isolation: only ever send items queued by the currently signed-in user.
+      // Another account's items stay stored untouched until that account signs in again.
+      var idx = q.findIndex(function (x) { return x.uid === me; });
+      if (idx === -1) { flushing = false; return Promise.resolve(done); }
+      var item = q[idx];
+      return rpc(item.fn, item.body).then(function () {
+        done++;
+        writeQueue(readQueue().filter(function (x) { return x.cid !== item.cid; })); // persist before the next send: a crash mid-flush cannot resend this one
+        if (ui.pendingMsgs) delete ui.pendingMsgs[item.cid];
+        return step();
+      }, function (e) {
+        var st = e && e.status;
+        // Unknown errors (no HTTP status) are treated as transient too: never drop a queued
+        // action on an error we cannot classify.
+        if (netErr(e) || st === 429 || !st || (e && e.message === 'session_expired')) {
+          // Transient: keep this item and everything after it (order preserved), try later.
+          var q2 = readQueue().map(function (x) { if (x.cid === item.cid) x.tries = (x.tries || 0) + 1; return x; });
+          writeQueue(q2); flushing = false;
+          scheduleFlush(st === 429 ? Math.min(30000, Math.max(1000, (e.retryAfter || 2) * 1000)) : 5000);
+          return done;
+        }
+        // Definitive server rejection (4xx: already friends, blocked, invalid...): drop it;
+        // the refreshed lists show the real state.
+        writeQueue(readQueue().filter(function (x) { return x.cid !== item.cid; }));
+        if (ui.pendingMsgs) delete ui.pendingMsgs[item.cid];
+        return step();
       });
-    }, Promise.resolve()).then(function () { writeQueue(keep); return done; });
+    };
+    return step().then(function (d) { flushing = false; return d; }, function (e) { flushing = false; throw e; });
   }
   function act(fn, body) {
-    if (QUEUED[fn] && navigator.onLine === false) {
-      writeQueue(readQueue().concat([{ fn: fn, body: body }]));
+    if (!QUEUED[fn]) return Promise.reject(new Error('queue_not_allowed'));
+    if (MSG_FNS[fn]) { try { body = Object.assign({}, body || {}, { p_body: validateMsg((body || {}).p_body) }); } catch (e) { return Promise.reject(e); } }
+    if (navigator.onLine === false) {
+      enqueue(fn, body);
       return Promise.resolve({ queued: true });
     }
     return rpc(fn, body).catch(function (e) {
-      if (QUEUED[fn] && netErr(e)) { writeQueue(readQueue().concat([{ fn: fn, body: body }])); return { queued: true }; }
+      if (netErr(e)) { enqueue(fn, body); return { queued: true }; }
       throw e;
     });
+  }
+  // Chat send with a client id: queued offline, shown as pending, never duplicated on retry.
+  function sendMsg(fn, body, ctx) {
+    if (!MSG_FNS[fn]) return Promise.reject(new Error('queue_not_allowed'));
+    try { body = Object.assign({}, body || {}, { p_body: validateMsg((body || {}).p_body) }); } catch (e) { return Promise.reject(e); }
+    var cid = newCid();
+    if (!ui.pendingMsgs) ui.pendingMsgs = {};
+    ui.pendingMsgs[cid] = { cid: cid, fn: fn, body: body, ctx: ctx || '', queued: navigator.onLine === false, ts: Date.now() };
+    if (navigator.onLine === false) { enqueue(fn, body, cid); return Promise.resolve({ queued: true, cid: cid }); }
+    return rpc(fn, body).then(function (r) {
+      delete ui.pendingMsgs[cid];
+      return r;
+    }, function (e) {
+      if (netErr(e)) { enqueue(fn, body, cid); ui.pendingMsgs[cid].queued = true; return { queued: true, cid: cid }; }
+      delete ui.pendingMsgs[cid];
+      throw e;
+    });
+  }
+  function pendingFor(ctx) {
+    if (!ui.pendingMsgs) return [];
+    return Object.keys(ui.pendingMsgs).map(function (k) { return ui.pendingMsgs[k]; })
+      .filter(function (p) { return p.ctx === ctx; })
+      .sort(function (a, b) { return a.ts - b.ts; });
   }
 
   /* ---------- Data loading + mutations ---------- */
   function loadAll() {
+    var uid0 = uid(); // if the account changes mid-load, discard the old account's data
     return Promise.all([
       rpc('get_my_profile'), rpc('get_my_stats'), rpc('list_friends'),
       rpc('list_requests'), rpc('list_blocked'), rpc('list_notifications', { p_limit: 30 }),
       rpc('list_my_challenges'), rpc('list_my_badges')
     ]).then(function (r) {
+      if (uid() !== uid0) return;
       ui.me = r[0]; ui.stats = r[1] || {}; ui.friends = r[2] || [];
       ui.requests = r[3] || []; ui.blocked = r[4] || []; ui.notes = r[5] || [];
       ui.chList = r[6] || []; ui.badges = r[7] || [];
@@ -425,7 +650,8 @@
       ui.isAdmin = false; ui.reports = [];
     });
   }
-  function adminAct(kind, id, action) {
+  function adminAct(kind, id, action, opts) {
+    try { requireSocialApproval('resolve_report:' + action, opts); } catch (e) { return Promise.resolve(false); }
     return rpc('resolve_report', { p_kind: kind, p_id: id, p_action: action })
       .then(function () { return loadAdmin(); })
       .then(function () { ui.banner = t('adminDone'); render(); })
@@ -438,8 +664,8 @@
     return el('div', { class: 'asx-col' }, [head].concat(rows.map(function (r) {
       var isMsg = r.kind === 'message';
       var btns = [];
-      if (isMsg) btns.push(el('button', { class: 'asx-btn', text: t('adminHide'), on: { click: function () { adminAct('message', r.report_id, 'hide'); } } }));
-      btns.push(el('button', { class: 'asx-btn', text: t('adminDismiss'), on: { click: function () { adminAct(r.kind, r.report_id, 'dismiss'); } } }));
+      if (isMsg) btns.push(btn(t('adminHide'), function () { return adminAct('message', r.report_id, 'hide'); }));
+      btns.push(btn(t('adminDismiss'), function () { return adminAct(r.kind, r.report_id, 'dismiss'); }));
       var when = r.created_at ? String(r.created_at).slice(0, 16).replace('T', ' ') : '';
       var kids = [
         el('div', { class: 'asx-muted', text: (isMsg ? t('adminMsg') : t('adminUser')) + (when ? ' · ' + when : '') }),
@@ -474,6 +700,7 @@
     return new Promise(function (res, rej) {
       var img = new Image(), url = URL.createObjectURL(file);
       img.onload = function () {
+        if (img.width > 8000 || img.height > 8000) { URL.revokeObjectURL(url); return rej(new Error('avatar_dims')); }
         var k = Math.min(1, max / Math.max(img.width, img.height));
         var c = document.createElement('canvas');
         c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
@@ -486,7 +713,7 @@
     });
   }
   function avatarChange(file) {
-    if (!/^image\//.test(file.type)) { ui.banner = ERR.invalid_avatar[lang()]; return render(); }
+    try { validateAvatarMeta(file); } catch (e) { ui.banner = errText(e); return render(); }
     var blob;
     return run(resize(file, 256).then(function (b) {
       if (b.size > 250 * 1024) throw new Error('avatar_too_large');
@@ -501,20 +728,32 @@
       return http('/storage/v1/object/' + BUCKET + '/' + path, {
         method: 'POST', raw: blob, headers: { 'Content-Type': 'image/jpeg' }
       }).then(function () {
-        return saveProfile({ p_avatar_url: cfg().url + '/storage/v1/object/public/' + BUCKET + '/' + path });
+        return saveProfile({ p_avatar_url: safeSupabaseUrl(cfg().url) + '/storage/v1/object/public/' + BUCKET + '/' + path });
       });
     }), 'saved');
   }
+  function clearUiState() {
+    stopChatTimer(); stopGroupTimer(); stopTimer();
+    ui.me = null; ui.stats = {}; ui.friends = []; ui.requests = []; ui.blocked = []; ui.notes = [];
+    ui.chList = []; ui.badges = []; ui.groups = []; ui.convs = []; ui.tribe = null; ui.chat = null;
+    ui.group = null; ui.grMsgs = []; ui.reports = []; ui.isAdmin = false; ui.pendingMsgs = {};
+  }
   function deleteAccount(confirmText) {
+    if (confirmText !== 'DELETE') return Promise.reject(new Error('approval_required'));
+    var me = uid();
     return rpc('delete_my_account', { p_confirm: confirmText }).then(function () {
-      saveSession(null); ui.me = null; ui.friends = []; ui.requests = []; ui.blocked = []; ui.notes = [];
+      // Purge everything local that belongs to the deleted account.
+      writeQueue(readQueue().filter(function (x) { return x.uid !== me; }));
+      var m = mutedMap(); delete m[me]; localStorage.setItem(LS.muted, JSON.stringify(m));
+      localStorage.removeItem(LS.verifier);
+      saveSession(null); clearUiState();
     });
   }
 
   /* ---------- Views ---------- */
   function tabsBar() {
     var pending = ui.requests.filter(function (r) { return r.direction === 'incoming'; }).length +
-                  ui.notes.filter(function (n) { return !n.read_at; }).length;
+                  ui.notes.filter(function (n) { return !n.read_at && !isMuted(n.actor_id || n.from_id || n.user_id); }).length;
     var defs = [
       ['profile', t('tabProfile')], ['friends', t('tabFriends')],
       ['requests', t('tabRequests') + (pending ? ' (' + pending + ')' : '')],
@@ -558,7 +797,7 @@
       labeled(t('university'), fUni),
       labeled(t('batch'), fBatch),
       btn(t('save'), function () {
-        run(saveProfile({
+        return run(saveProfile({
           p_display_name: fName.value, p_username: fUser.value, p_specialty: fSpec.value,
           p_university: fUni.value, p_batch_year: fBatch.value ? parseInt(fBatch.value, 10) : null
         }), 'saved');
@@ -579,14 +818,15 @@
     return el('div', { class: 'asx-col' }, [head].concat(ui.friends.map(function (p) {
       return personRow(p, [
         btn(t('remove'), function () {
-          if (confirm(t('remove') + ' @' + (p.username || '') + '?')) run(act('remove_friend', { p_user: p.user_id }), 'saved');
+          if (confirm(t('remove') + ' @' + (p.username || '') + '?')) return run(act('remove_friend', { p_user: p.user_id }), 'saved');
         }),
         btn(t('block'), function () {
-          if (confirm(t('block') + ' @' + (p.username || '') + '?')) run(act('block_user', { p_user: p.user_id }), 'saved');
+          if (confirm(t('block') + ' @' + (p.username || '') + '?')) return run(act('block_user', { p_user: p.user_id }), 'saved');
         }, 'danger'),
+        btn(isMuted(p.user_id) ? t('unmute') : t('mute'), function () { toggleMute(p.user_id); render(); }),
         btn(t('report'), function () {
           var r = prompt(t('reason'));
-          if (r && r.trim().length >= 5) run(rpc('report_user', { p_user: p.user_id, p_reason: r.trim() }), 'reported');
+          if (r && r.trim().length >= 5) return run(rpc('report_user', { p_user: p.user_id, p_reason: r.trim() }), 'reported');
         })
       ]);
     })));
@@ -603,7 +843,7 @@
       ]));
     });
     if (ui.notes.some(function (n) { return !n.read_at; })) {
-      wrap.appendChild(btn(t('markRead'), function () { run(rpc('mark_notifications_read'), null); }));
+      wrap.appendChild(btn(t('markRead'), function () { return run(rpc('mark_notifications_read'), null); }));
     }
     var inc = ui.requests.filter(function (r) { return r.direction === 'incoming'; });
     var out = ui.requests.filter(function (r) { return r.direction === 'outgoing'; });
@@ -611,15 +851,15 @@
     if (!inc.length) wrap.appendChild(el('p', { class: 'asx-muted', text: t('noReq') }));
     inc.forEach(function (r) {
       wrap.appendChild(personRow(r, [
-        btn(t('accept'), function () { run(act('respond_request', { p_friendship: r.friendship_id, p_accept: true }), 'saved'); }, 'gold'),
-        btn(t('reject'), function () { run(act('respond_request', { p_friendship: r.friendship_id, p_accept: false }), 'saved'); }, 'danger')
+        btn(t('accept'), function () { return run(act('respond_request', { p_friendship: r.friendship_id, p_accept: true }), 'saved'); }, 'gold'),
+        btn(t('reject'), function () { return run(act('respond_request', { p_friendship: r.friendship_id, p_accept: false }), 'saved'); }, 'danger')
       ]));
     });
     wrap.appendChild(el('strong', { text: t('outgoing') }));
     if (!out.length) wrap.appendChild(el('p', { class: 'asx-muted', text: t('noReq') }));
     out.forEach(function (r) {
       wrap.appendChild(personRow(r, [
-        btn(t('cancel'), function () { run(act('cancel_request', { p_friendship: r.friendship_id }), 'saved'); })
+        btn(t('cancel'), function () { return run(act('cancel_request', { p_friendship: r.friendship_id }), 'saved'); })
       ]));
     });
     return wrap;
@@ -634,7 +874,7 @@
       rpc('search_users', { p_query: v }).then(function (rows) {
         if (!rows.length) list.appendChild(el('p', { class: 'asx-muted', text: t('noResults') }));
         rows.forEach(function (p) {
-          list.appendChild(personRow(p, [btn(t('add'), function () { run(act('send_friend_request', { p_user: p.user_id }), 'sent'); }, 'gold')]));
+          list.appendChild(personRow(p, [btn(t('add'), function () { return run(act('send_friend_request', { p_user: p.user_id }), 'sent'); }, 'gold')]));
         });
       }).catch(function (e) { ui.banner = errText(e); render(); });
     }
@@ -649,28 +889,37 @@
     var m = ui.me || {};
     var chkOn = el('input', { type: 'checkbox', checked: !!m.status_visible });
     var chkSeen = el('input', { type: 'checkbox', checked: !!m.last_seen_visible });
-    var savePriv = function () { run(saveProfile({ p_status_visible: chkOn.checked, p_last_seen_visible: chkSeen.checked }), 'saved'); };
+    var savePriv = function () { return run(saveProfile({ p_status_visible: chkOn.checked, p_last_seen_visible: chkSeen.checked }), 'saved'); };
     chkOn.addEventListener('change', savePriv);
     chkSeen.addEventListener('change', savePriv);
     var delInput = el('input', { class: 'asx-input', dir: 'ltr', placeholder: 'DELETE' });
     var blockedList = ui.blocked.length
       ? ui.blocked.map(function (b) {
-          return personRow(b, [btn(t('unblock'), function () { run(rpc('unblock_user', { p_user: b.user_id }), 'saved'); })]);
+          return personRow(b, [btn(t('unblock'), function () { return run(rpc('unblock_user', { p_user: b.user_id }), 'saved'); })]);
         })
       : [el('p', { class: 'asx-muted', text: t('noBlocked') })];
+    var mutedIds = Array.from(mutedSet());
+    var mutedRows = mutedIds.length
+      ? mutedIds.map(function (id) {
+          var f = (ui.friends || []).find(function (x) { return x.user_id === id; });
+          return personRow(f || { display_name: id.slice(0, 8) + '…', username: '', apex_id: '' }, [btn(t('unmute'), function () { toggleMute(id); render(); })]);
+        })
+      : [el('p', { class: 'asx-muted', text: t('noMuted') })];
     return el('div', { class: 'asx-col' }, [
       el('strong', { text: t('privacy') }),
       el('label', { class: 'asx-check' }, [chkOn, t('showOnline')]),
       el('label', { class: 'asx-check' }, [chkSeen, t('showSeen')]),
       el('strong', { text: t('blockedTitle') }),
       el('div', { class: 'asx-col' }, blockedList),
+      el('strong', { text: t('mutedTitle') }),
+      el('div', { class: 'asx-col' }, mutedRows),
       el('strong', { text: t('delTitle') }),
       el('p', { class: 'asx-muted', text: t('delWarn') }),
       delInput,
       btn(t('delBtn'), function () {
-        deleteAccount(delInput.value.trim()).then(function () { ui.banner = t('done'); render(); }, function (e) { ui.banner = errText(e); render(); });
+        return deleteAccount(delInput.value.trim()).then(function () { ui.banner = t('done'); render(); }, function (e) { ui.banner = errText(e); render(); });
       }, 'danger'),
-      btn(t('logout'), function () { signOut().then(function () { ui.me = null; ui.banner = ''; render(); }); })
+      btn(t('logout'), function () { return signOut().then(function () { ui.me = null; ui.banner = ''; render(); }); })
     ]);
   }
 
@@ -777,7 +1026,7 @@
       el('div', { class: 'asx-inline' }, [
         q.idx > 0 ? btn('‹', function () { q.idx--; render(); }) : null,
         last
-          ? btn(t('chSubmit'), function () { if (confirm(t('chConfirm'))) submitQuiz(); }, 'gold')
+          ? btn(t('chSubmit'), function () { if (confirm(t('chConfirm'))) return submitQuiz(); }, 'gold')
           : btn('›', function () { q.idx++; render(); })
       ])
     ]);
@@ -911,7 +1160,7 @@
             p_invite: kind.value === 'duel' ? (friend.value || null) : null
           }, args));
         }
-        run(call.then(function (r) {
+        return run(call.then(function (r) {
           var setMode = modeSel.value !== 'classic'
             ? rpc('set_challenge_mode', { p_challenge: r.id, p_mode: modeSel.value }) : Promise.resolve();
           return setMode.then(function () {
@@ -986,8 +1235,8 @@
       var due = new Date(c.closes_at).getTime() <= Date.now();
       var acts = [];
       if (c.my_status === 'invited') {
-        acts.push(btn(t('accept'), function () { run(rpc('accept_invite', { p_challenge: c.challenge_id }), 'saved'); }, 'gold'));
-        acts.push(btn(t('reject'), function () { run(rpc('decline_invite', { p_challenge: c.challenge_id }), 'saved'); }, 'danger'));
+        acts.push(btn(t('accept'), function () { return run(rpc('accept_invite', { p_challenge: c.challenge_id }), 'saved'); }, 'gold'));
+        acts.push(btn(t('reject'), function () { return run(rpc('decline_invite', { p_challenge: c.challenge_id }), 'saved'); }, 'danger'));
       } else if (c.finished || due) {
         acts.push(btn(t('chResults'), function () { openResult(c.challenge_id); }));
       } else {
@@ -1025,7 +1274,7 @@
         btn(t('chNew'), function () { ui.chView = 'create'; render(); }, 'gold'),
         btn(t('chReviewBtn'), function () {
           var closes = new Date(Date.now() + 3 * 86400000).toISOString();
-          run(rpc('create_review_challenge', { p_title: t('chReviewBtn'), p_time_limit: 600, p_closes_at: closes }).then(function (r) {
+          return run(rpc('create_review_challenge', { p_title: t('chReviewBtn'), p_time_limit: 600, p_closes_at: closes }).then(function (r) {
             ui.banner = r.join_code ? t('chCode') + ': ' + r.join_code : t('saved');
             return loadChallenges();
           }), null);
@@ -1038,7 +1287,7 @@
       el('strong', { text: t('chJoin') }),
       el('div', { class: 'asx-inline' }, [
         code,
-        btn(t('join'), function () { run(rpc('join_by_code', { p_code: code.value.trim() }), 'saved'); })
+        btn(t('join'), function () { return run(rpc('join_by_code', { p_code: code.value.trim() }), 'saved'); })
       ]),
       el('strong', { text: t('chBadges') }),
       badgesRow(),
@@ -1093,7 +1342,7 @@
         var parsed = qs.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean).map(parseQ);
         if (!parsed.length || parsed.some(function (p) { return !p; })) { ui.banner = ERR.invalid_question[lang()]; return render(); }
         if (!start.value) { ui.banner = ERR.invalid_start[lang()]; return render(); }
-        run(rpc('create_tribe_war', {
+        return run(rpc('create_tribe_war', {
           p_target: target.id, p_title: title.value.trim(),
           p_starts: new Date(start.value).toISOString(),
           p_minutes: parseInt(mins.value, 10), p_questions: parsed
@@ -1111,8 +1360,8 @@
     var rows = wars.length ? wars.map(function (w) {
       var acts = [];
       if (w.can_respond) {
-        acts.push(btn(t('warAccept'), function () { run(rpc('respond_tribe_war', { p_war: w.war_id, p_accept: true }).then(loadWars), 'warAccepted'); }, 'gold'));
-        acts.push(btn(t('warDecline'), function () { run(rpc('respond_tribe_war', { p_war: w.war_id, p_accept: false }).then(loadWars), 'saved'); }, 'danger'));
+        acts.push(btn(t('warAccept'), function () { return run(rpc('respond_tribe_war', { p_war: w.war_id, p_accept: true }).then(loadWars), 'warAccepted'); }, 'gold'));
+        acts.push(btn(t('warDecline'), function () { return run(rpc('respond_tribe_war', { p_war: w.war_id, p_accept: false }).then(loadWars), 'saved'); }, 'danger'));
       }
       var now = Date.now();
       var inWindow = w.status === 'active' && now >= new Date(w.starts_at).getTime() && now < new Date(w.ends_at).getTime();
@@ -1175,10 +1424,10 @@
         el('div', { class: 'asx-muted', text: x.inviter_name || '' }),
         el('div', { class: 'asx-actions' }, [
           btn(t('accept'), function () {
-            run(rpc('respond_tribe_invite', { p_tribe: x.tribe_id, p_accept: true }).then(function () { return loadTribe(); }), 'trJoined');
+            return run(rpc('respond_tribe_invite', { p_tribe: x.tribe_id, p_accept: true }).then(function () { return loadTribe(); }), 'trJoined');
           }, 'gold'),
           btn(t('reject'), function () {
-            run(rpc('respond_tribe_invite', { p_tribe: x.tribe_id, p_accept: false }).then(function () { return loadTribe(); }), 'saved');
+            return run(rpc('respond_tribe_invite', { p_tribe: x.tribe_id, p_accept: false }).then(function () { return loadTribe(); }), 'saved');
           }, 'danger')
         ])
       ]);
@@ -1206,7 +1455,7 @@
               el('div', { class: 'asx-muted', text: x.member_count + ' / ' + x.max_members + ' · ' + t(JM[x.join_mode]) })
             ]),
             x.join_mode === 'invite_only' ? null : btn(x.join_mode === 'open' ? t('trJoinBtn') : t('trRequest'), function () {
-              run(rpc('request_join', { p_tribe: x.tribe_id }).then(function (r) {
+              return run(rpc('request_join', { p_tribe: x.tribe_id }).then(function (r) {
                 ui.banner = r.status === 'joined' ? t('trJoined') : t('trRequested');
                 return loadTribe();
               }), null);
@@ -1225,7 +1474,7 @@
       labeled(t('trMax'), max),
       labeled(t('trJoinMode'), mode),
       btn(t('trCreate'), function () {
-        run(rpc('create_tribe', {
+        return run(rpc('create_tribe', {
           p_name: name.value.trim(), p_description: desc.value.trim(),
           p_logo: logo.value.trim(), p_max: parseInt(max.value, 10), p_join_mode: mode.value
         }).then(function () { ui.banner = t('saved'); return loadTribe(); }), null);
@@ -1240,7 +1489,8 @@
       return el('option', { value: r, text: t(ROLE_LABEL[r]), selected: r === m.role });
     }));
     s.addEventListener('change', function () {
-      run(rpc('set_member_role', { p_user: m.user_id, p_role: s.value }), 'saved');
+      try { requireSocialApproval('set_member_role'); } catch (e) { s.value = m.role; return; }
+      return run(rpc('set_member_role', { p_user: m.user_id, p_role: s.value }), 'saved');
     });
     return s;
   }
@@ -1253,12 +1503,12 @@
       if (my === 'leader' && m.role !== 'leader') {
         acts.push(roleSelect(m));
         acts.push(btn(t('trTransfer'), function () {
-          if (confirm(t('trConfirmTransfer'))) run(rpc('transfer_leadership', { p_user: m.user_id }), 'saved');
+          if (confirm(t('trConfirmTransfer'))) return run(rpc('transfer_leadership', { p_user: m.user_id }), 'saved');
         }));
       }
       if ((my === 'leader' && m.role !== 'leader') || (rank >= 2 && rank > mrank)) {
         acts.push(btn(t('trRemove'), function () {
-          if (confirm(t('trConfirmRemove'))) run(rpc('remove_member', { p_user: m.user_id }), 'saved');
+          if (confirm(t('trConfirmRemove'))) return run(rpc('remove_member', { p_user: m.user_id }), 'saved');
         }, 'danger'));
       }
       var row = personRow(m, acts);
@@ -1268,8 +1518,8 @@
     var reqs = (rank >= 2 && (ui.tribeReq || []).length) ? [el('strong', { text: t('trRequests') })].concat(
       ui.tribeReq.map(function (r) {
         return personRow(r, [
-          btn(t('accept'), function () { run(rpc('decide_request', { p_tribe: tb.id, p_user: r.user_id, p_accept: true }), 'saved'); }, 'gold'),
-          btn(t('reject'), function () { run(rpc('decide_request', { p_tribe: tb.id, p_user: r.user_id, p_accept: false }), 'saved'); }, 'danger')
+          btn(t('accept'), function () { return run(rpc('decide_request', { p_tribe: tb.id, p_user: r.user_id, p_accept: true }), 'saved'); }, 'gold'),
+          btn(t('reject'), function () { return run(rpc('decide_request', { p_tribe: tb.id, p_user: r.user_id, p_accept: false }), 'saved'); }, 'danger')
         ]);
       })) : [];
     var invite = null;
@@ -1282,7 +1532,7 @@
         sel,
         btn(t('trInviteFriend'), function () {
           if (!sel.value) return;
-          run(rpc('invite_to_tribe', { p_tribe: tb.id, p_user: sel.value }), 'saved');
+          return run(rpc('invite_to_tribe', { p_tribe: tb.id, p_user: sel.value }), 'saved');
         }, 'gold')
       ]);
     }
@@ -1301,7 +1551,7 @@
     ].concat(memberRows, reqs, [
       btn(t('trLeave'), function () {
         if (confirm(t('trConfirmLeave'))) {
-          run(rpc('leave_tribe').then(function () { ui.tribe = null; return loadTribe(); }), 'saved');
+          return run(rpc('leave_tribe').then(function () { ui.tribe = null; return loadTribe(); }), 'saved');
         }
       }, 'danger'),
       el('strong', { text: t('trRanking') }),
@@ -1322,7 +1572,7 @@
   function startChatTimer() {
     stopChatTimer();
     chatTimer = setInterval(function () {
-      if (!ui.chat || ui.tab !== 'chat') return stopChatTimer();
+      if (!ui.chat || ui.tab !== 'chat') return stopChatTimer(); if (document.hidden) return; /* v5.416 data: no 8s poll while hidden */
       refreshMsgs();
     }, 8000);
   }
@@ -1338,7 +1588,7 @@
       C.msgs = (rows || []).slice().reverse();
       var after = C.msgs.length ? C.msgs[C.msgs.length - 1].id : null;
       var done = function () { if (before !== after) render(); };
-      if (C.view === 'dm') return rpc('mark_dm_read', { p_user: C.peer.id }).then(done);
+      if (C.view === 'dm' && before !== after) return rpc('mark_dm_read', { p_user: C.peer.id }).then(done); /* v5.416 data: no write per poll */
       done();
     }).catch(function () {});
   }
@@ -1351,10 +1601,14 @@
     return refreshMsgs().then(function () { startChatTimer(); render(); });
   }
   function sendChat(text) {
-    var C = ui.chat, body = (text || '').trim();
-    if (!C || !body) return;
-    var p = C.view === 'dm' ? rpc('send_dm', { p_user: C.peer.id, p_body: body }) : rpc('send_tribe_msg', { p_body: body });
-    return p.then(function () { return refreshMsgs(); }).catch(function (e) { ui.banner = errText(e); render(); });
+    var C = ui.chat; if (!C) return Promise.resolve(false);
+    var body;
+    try { body = validateMsg(text); } catch (e) { ui.banner = errText(e); render(); return Promise.resolve(false); }
+    var ctx = C.view === 'dm' ? ('dm:' + C.peer.id) : 'tribe';
+    var p = C.view === 'dm' ? sendMsg('send_dm', { p_user: C.peer.id, p_body: body }, ctx) : sendMsg('send_tribe_msg', { p_body: body }, ctx);
+    render(); // show the pending bubble immediately
+    return p.then(function () { return refreshMsgs().then(function () { render(); }); })
+      .catch(function (e) { ui.banner = errText(e); render(); return false; });
   }
   function chatTab() {
     if (ui.chat && (ui.chat.view === 'dm' || ui.chat.view === 'tribe')) return chatThread();
@@ -1380,37 +1634,53 @@
     var list = el('div', { class: 'asx-chatlist' }, C.msgs.map(function (m) {
       var mine = m.sender_id === me;
       var canDel = !m.deleted && (mine || (C.view === 'tribe' && canMod));
+      if (!mine && !m.deleted && isMuted(m.sender_id) && !(ui.shownMuted && ui.shownMuted[m.id])) {
+        return el('div', { class: 'asx-card asx-col asx-bub them' }, [
+          el('div', { class: 'asx-muted', text: t('mutedMsg') }),
+          btn(t('showAnyway'), function () { ui.shownMuted = ui.shownMuted || {}; ui.shownMuted[m.id] = 1; render(); })
+        ]);
+      }
       return el('div', { class: 'asx-card asx-col asx-bub ' + (mine ? 'me' : 'them') }, [
         (C.view === 'tribe' && !mine) ? el('div', { class: 'asx-muted', text: m.sender_name || '' }) : null,
         el('div', { text: m.deleted ? t('chatDeleted') : (m.body || '') }),
         el('div', { class: 'asx-muted', text: new Date(m.created_at).toLocaleTimeString(lang() ? 'en-GB' : 'ar', { hour: '2-digit', minute: '2-digit' }) }),
         canDel ? btn(t('chatDelete'), function () {
           if (confirm(t('chatConfirmDel'))) {
-            rpc('delete_chat_message', { p_id: m.id }).then(function () { return refreshMsgs(); }).catch(function (e) { ui.banner = errText(e); render(); });
+            return rpc('delete_chat_message', { p_id: m.id }).then(function () { return refreshMsgs(); }).catch(function (e) { ui.banner = errText(e); render(); });
           }
         }, 'danger') : null,
         (!mine && !m.deleted) ? btn(t('chatReport'), function () {
           var r = prompt(t('reason'));
           if (r && r.trim().length >= 5) {
-            rpc('report_message', { p_message: m.id, p_reason: r.trim() }).then(function () {
+            return rpc('report_message', { p_message: m.id, p_reason: r.trim() }).then(function () {
               ui.banner = t('reported'); render();
             }).catch(function (e) { ui.banner = errText(e); render(); });
           }
         }) : null
       ]);
     }));
+    pendingFor(C.view === 'dm' ? ('dm:' + C.peer.id) : 'tribe').forEach(function (p) {
+      list.appendChild(el('div', { class: 'asx-card asx-col asx-bub me' }, [
+        el('div', { text: p.body.p_body }),
+        el('div', { class: 'asx-muted', text: p.queued ? t('queuedMsg') : t('pendingMsg') })
+      ]));
+    });
     setTimeout(function () { list.scrollTop = list.scrollHeight; }, 0);
     var input = el('textarea', { class: 'asx-input', rows: 2, maxlength: 1000, placeholder: t('chatType') });
+    var muteBtn = C.view === 'dm' ? btn(isMuted(C.peer.id) ? t('unmute') : t('mute'), function () { toggleMute(C.peer.id); render(); }) : null;
     return el('div', { class: 'asx-col' }, [
       btn(t('chBack'), function () {
         stopChatTimer(); ui.chat = null;
         loadConvs().catch(function () {}).then(render);
       }),
-      el('strong', { text: title }),
+      el('div', { class: 'asx-inline' }, [el('strong', { text: title }), muteBtn]),
       list,
       el('div', { class: 'asx-inline' }, [
         input,
-        btn(t('chatSend'), function () { var v = input.value; input.value = ''; sendChat(v); }, 'gold')
+        btn(t('chatSend'), function () {
+          var v = input.value;
+          return sendChat(v).then(function (ok) { if (ok !== false) input.value = ''; });
+        }, 'gold')
       ])
     ]);
   }
@@ -1421,7 +1691,7 @@
   function startGroupTimer() {
     stopGroupTimer();
     groupTimer = setInterval(function () {
-      if (!ui.group || ui.tab !== 'groups') return stopGroupTimer();
+      if (!ui.group || ui.tab !== 'groups') return stopGroupTimer(); if (document.hidden) return; /* v5.416 data */
       refreshGroupMsgs();
     }, 8000);
   }
@@ -1464,7 +1734,7 @@
               el('div', { class: 'asx-muted', text: (g.subject || '') + ' · ' + g.member_count + ' / ' + g.max_members })
             ]),
             btn(t('grJoin'), function () {
-              run(rpc('join_group', { p_group: g.group_id }).then(function () { return loadGroups(); }), 'saved');
+              return run(rpc('join_group', { p_group: g.group_id }).then(function () { return loadGroups(); }), 'saved');
             }, 'gold')
           ]));
         });
@@ -1477,7 +1747,7 @@
       el('div', { class: 'asx-inline' }, [
         code,
         btn(t('grJoin'), function () {
-          run(rpc('join_group_by_code', { p_code: code.value.trim() }).then(function () { return loadGroups(); }), 'saved');
+          return run(rpc('join_group_by_code', { p_code: code.value.trim() }).then(function () { return loadGroups(); }), 'saved');
         })
       ]),
       el('strong', { text: t('grMy') })
@@ -1516,7 +1786,7 @@
       labeled(t('grName'), name), labeled(t('grDesc'), desc), labeled(t('grSubject'), subj),
       labeled(t('grKind'), kind), labeled(t('grMax'), max),
       btn(t('grCreate'), function () {
-        run(rpc('create_group', {
+        return run(rpc('create_group', {
           p_name: name.value.trim(), p_description: desc.value.trim(), p_kind: kind.value,
           p_subject: subj.value.trim(), p_max: parseInt(max.value, 10), p_logo: ''
         }).then(function (r) {
@@ -1533,11 +1803,17 @@
     var list = el('div', { class: 'asx-chatlist' }, ui.grMsgs.map(function (m) {
       var mine = m.sender_id === (ui.me && ui.me.id);
       var pinBtn = (canMod && !m.deleted) ? btn(m.pinned ? t('grUnpin') : t('grPin'), function () {
-        rpc('pin_group_msg', { p_id: m.id, p_pin: !m.pinned }).then(refreshGroupMsgs).catch(function (e) { ui.banner = errText(e); render(); });
+        return rpc('pin_group_msg', { p_id: m.id, p_pin: !m.pinned }).then(refreshGroupMsgs).catch(function (e) { ui.banner = errText(e); render(); });
       }) : null;
       var delBtn = (!m.deleted && (mine || canMod)) ? btn(t('grDelete'), function () {
-        if (confirm(t('chatConfirmDel'))) rpc('delete_group_msg', { p_id: m.id }).then(refreshGroupMsgs).catch(function (e) { ui.banner = errText(e); render(); });
+        if (confirm(t('chatConfirmDel'))) return rpc('delete_group_msg', { p_id: m.id }).then(refreshGroupMsgs).catch(function (e) { ui.banner = errText(e); render(); });
       }, 'danger') : null;
+      if (!mine && !m.deleted && isMuted(m.sender_id) && !(ui.shownMuted && ui.shownMuted[m.id])) {
+        return el('div', { class: 'asx-card asx-col asx-bub them' }, [
+          el('div', { class: 'asx-muted', text: t('mutedMsg') }),
+          btn(t('showAnyway'), function () { ui.shownMuted = ui.shownMuted || {}; ui.shownMuted[m.id] = 1; render(); })
+        ]);
+      }
       return el('div', { class: 'asx-card asx-col asx-bub ' + (mine ? 'me' : 'them') }, [
         m.pinned ? el('div', { class: 'asx-muted', text: '📌' }) : null,
         mine ? null : el('div', { class: 'asx-muted', text: m.sender_name || '' }),
@@ -1545,7 +1821,13 @@
         el('div', { class: 'asx-actions' }, [pinBtn, delBtn])
       ]);
     }));
-    if (!ui.grMsgs.length) list.appendChild(el('p', { class: 'asx-muted', text: t('grNoMsgs') }));
+    pendingFor('group:' + g.id).forEach(function (p) {
+      list.appendChild(el('div', { class: 'asx-card asx-col asx-bub me' }, [
+        el('div', { text: p.body.p_body }),
+        el('div', { class: 'asx-muted', text: p.queued ? t('queuedMsg') : t('pendingMsg') })
+      ]));
+    });
+    if (!ui.grMsgs.length && !pendingFor('group:' + g.id).length) list.appendChild(el('p', { class: 'asx-muted', text: t('grNoMsgs') }));
     setTimeout(function () { list.scrollTop = list.scrollHeight; }, 0);
     var input = el('textarea', { class: 'asx-input', rows: 2, maxlength: 1000, placeholder: t('grType') });
     var info = el('div', { class: 'asx-muted', text: g.name + ' · ' + roleLabel(g.role) });
@@ -1556,15 +1838,19 @@
       el('div', { class: 'asx-inline' }, [
         input,
         btn(t('grSend'), function () {
-          var v = input.value.trim(); input.value = '';
-          if (!v) return;
-          rpc('send_group_msg', { p_group: g.id, p_body: v }).then(refreshGroupMsgs).catch(function (e) { ui.banner = errText(e); render(); });
+          var body;
+          try { body = validateMsg(input.value); } catch (e) { ui.banner = errText(e); render(); return; }
+          input.value = '';
+          var sendP = sendMsg('send_group_msg', { p_group: g.id, p_body: body }, 'group:' + g.id)
+            .then(function () { return refreshGroupMsgs(); })
+            .catch(function (e) { ui.banner = errText(e); input.value = body; render(); });
+          render(); return sendP;
         }, 'gold')
       ]),
       el('div', { class: 'asx-actions' }, [
         btn(t('grLeave'), function () {
           if (confirm(t('grConfirmLeave'))) {
-            rpc('leave_group', { p_group: g.id }).then(function () { stopGroupTimer(); ui.group = null; ui.grView = 'list'; return loadGroups(); }).then(render).catch(function (e) { ui.banner = errText(e); render(); });
+            return rpc('leave_group', { p_group: g.id }).then(function () { stopGroupTimer(); ui.group = null; ui.grView = 'list'; return loadGroups(); }).then(render).catch(function (e) { ui.banner = errText(e); render(); });
           }
         }, 'danger')
       ])
@@ -1686,4 +1972,13 @@
     improvement: function (subject) { return rpc('get_improvement_board', { p_subject: subject || null }); }
   };
   window.ApexSocial = { openPanel: openPanel, closePanel: closePanel, signIn: signIn, signOut: signOut, home: home, api: api };
+  // Internals only in explicit tests/local preview; production page scripts get no RPC/session surface.
+  if (window.__APEX_TEST__ === true || /^(localhost|127\.0\.0\.1|apex\.test)$/.test((window.location && window.location.hostname) || '')) window.ApexSocial._test = {
+    http: http, rpc: rpc, act: act, flush: flush, enqueue: enqueue, readQueue: readQueue, writeQueue: writeQueue,
+    errText: errText, fresh: fresh, session: session, saveSession: saveSession, store: store, uid: uid,
+    validateMsg: validateMsg, validateAvatarMeta: validateAvatarMeta, isMuted: isMuted, toggleMute: toggleMute,
+    newCid: newCid, dedupeKey: dedupeKey, sendMsg: sendMsg, deleteAccount: deleteAccount, ui: ui,
+    el: el, avatarEl: avatarEl, safeSocialUrl: safeSocialUrl, safeSocialSrcset: safeSocialSrcset, safeSupabaseUrl: safeSupabaseUrl, requireSocialApproval: requireSocialApproval, adminAct: adminAct,
+    QUEUED: QUEUED, MAX_MSG: MAX_MSG, ERR: ERR
+  };
 })();
