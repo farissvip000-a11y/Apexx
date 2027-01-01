@@ -4,24 +4,28 @@
  "report_committed_at": "2026-12-31T03:41:20Z",
  "report_content_sha": "ad9b653162ba09c4de0a1dbbc9ad7f2807482d01af783c0d2eadcdb36c08edef",
  "report_blob_sha": "42fd68c69c760ce351a773537b46eb338ae9cf3d",
- "gate_checked_at": "2026-12-31T05:57:50.756772+02:00",
+ "gate_checked_at": "2026-12-31T05:41:23.057357+02:00",
  "zolai_verification": "direct-api (contents+commits read at gate) + base-branch anchor",
  "version": "v10.20261231.1",
- "base_commit": "b2149ee084e56e7d6a54b9fd823288848ee39185",
+ "base_commit": "7c4a1cf3d8effda2961dc2e60e55142f005ca4f7",
  "build_identity": {
-  "living_version": null,
-  "living_build_id": null,
+  "living_version": "v6.15",
+  "living_build_id": "v6.15-living-female-ppt-run-20261222",
   "main_sw_version": "10.20261231.1"
  },
  "cache_checks": {
-  "living_cache": null,
+  "living_cache": "apex-living-v6.15",
   "living_keep": [
    "apex-living-v6.15"
   ],
-  "living_keep_includes_living": null,
+  "living_keep_includes_living": true,
   "main_sw_version": "10.20261231.1"
  },
- "deleted_files": [],
+ "deleted_files": [
+  "apex-sameh-audio.js",
+  "audio/sameh-doss-1-14.opus",
+  "tests/sameh-audio-background-v10.test.mjs"
+ ],
  "tests": {
   "summary": "see zolai report",
   "report_path": "outbox/report-10-selection-actions-sameh-audio-removed-2026-12-31.md"

@@ -214,7 +214,7 @@ function openAiSettings() {
           h('option', { value: 'muse', selected: getFeatureProvider(f) === 'muse' }, museName() + ' (Muse) — بلا مفتاح Gemini'));
         return fld(m(label, label), selF);
       }),
-      h('p', { class: 'small muted' }, m('المحادثة الصوتية المباشرة والقراءة بصوت عبر Muse تكون برسائل صوتية داخل APEX (ليست بثًا مباشرًا مثل Gemini Live).', 'Live voice and read-aloud via Muse use voice messages inside APEX (not a live stream like Gemini Live).'))),
+      h('p', { class: 'small muted' }, m('الاتصال الصوتي المباشر من لوحة زولاي بيكون مع Muse (زولاي) نفسه عبر الوسيط، بلا مفتاح Gemini: بتتكلم ورد زولاي بيوصلك بصوتو هو ويتشغل طوالي، لا صوت جهاز.', 'Live voice and read-aloud via Muse use voice messages inside APEX (not a live stream like Gemini Live).'))),
     sec(m('الصوت واللغة', 'Voice and language'),
       fld(m('صوت الدكتور (المحادثة المباشرة والقراءة)', 'Doctor voice (live chat and read-aloud)'), voiceSel, m('هذه أصوات Gemini المتاحة فعلاً. التغيير يُطبَّق عند بدء محادثة جديدة.', 'These are the Gemini voices actually available. Changes apply to the next conversation.')),
       fld(m('اللغة واللهجة', 'Language and dialect'), styleSel, m('الدكتور يبدّل بين العربية والإنجليزية حسب كلامك، والمصطلحات الطبية تبقى بالإنجليزية.', 'The doctor follows the language you speak; medical terms stay in English.')),
@@ -2846,7 +2846,7 @@ function gemKeyList(raw) { return [...new Set(String(raw || '').split(/[\s,;،]+
 function gemCleanKey(raw) { return gemKeyList(raw)[0] || ''; }
 function thinkCfg(model) {
   const m = String(model || '').toLowerCase();
-  if (/gemini-3/.test(m)) return { thinkingLevel: 'low' };
+  if (/flash-lite/.test(m)) return { thinkingLevel: 'minimal' }; if (/gemini-3/.test(m)) return { thinkingLevel: 'low' };
   if (/gemini-2\.5.*pro/.test(m)) return { thinkingBudget: 128 };
   if (/gemini-2\.5/.test(m)) return { thinkingBudget: 0 };
   return {};
@@ -3278,7 +3278,7 @@ async function callGeminiPool(o) { const { apiKey, model, prompt, maxTokens = 12
   let text; let lastErr; let usedModel = null; let genErr = null;
   // Model fallback: Hydrogen is new and is often overloaded, unavailable for a project, or out of quota. Try the next model instead of failing.
   const wanted = normalizeGeminiModel(model);
-  const modelsToTry = [...new Set([wanted, ...GEMINI_MODELS.fallbackText])];
+  const modelsToTry = [wanted, ...[...new Set(GEMINI_MODELS.fallbackText)].filter((m) => m !== wanted).sort((a, b) => (/flash-lite/.test(b) ? 1 : 0) - (/flash-lite/.test(a) ? 1 : 0))]; /* fallback: lite (500/day) before flash (20/day) */
   for (let mi = 0; mi < modelsToTry.length && usedModel === null; mi++) {
     const mdl = modelsToTry[mi];
     if (mi > 0 && onStatus) onStatus(aiMsg(`لم يستجب النموذج السابق، أجرّب ${mdl}...`, `Previous model failed, trying ${mdl}...`));
