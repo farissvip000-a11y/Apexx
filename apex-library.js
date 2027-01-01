@@ -56,6 +56,52 @@ function autoFolderKey(d) {
 const docAdded = (d) => d.created || d.updated || 0;
 // Stable order: newest added first; reading/progress never reshuffles; ties by name then id.
 const sortDocs = (list) => list.slice().sort((a, b) => docAdded(b) - docAdded(a) || String(a.name || '').localeCompare(String(b.name || '')) || String(a.id).localeCompare(String(b.id)));
+/* .18 Fariss 2026-12-31: «عايز طريقة لترتيب الملفات حسب الحجم أو أي شيء
+   داخل المجلدات» — one sort control inside every folder (subject, nested
+   and automatic), persisted. Manual keeps his long-press drag order;
+   dragging is disabled while another sort is active so the saved manual
+   order is never scrambled by a sorted view. */
+const SORT_MODES = [
+  ['manual', 'ترتيبي اليدوي', 'My manual order'],
+  ['name-asc', 'الاسم: أ ← ي', 'Name A-Z'],
+  ['name-desc', 'الاسم: ي ← أ', 'Name Z-A'],
+  ['size-desc', 'الحجم: الأكبر أولاً', 'Size: largest first'],
+  ['size-asc', 'الحجم: الأصغر أولاً', 'Size: smallest first'],
+  ['date-desc', 'الأحدث إضافة', 'Newest added'],
+  ['date-asc', 'الأقدم إضافة', 'Oldest added'],
+  ['type', 'حسب النوع', 'By type'],
+  ['opened-desc', 'آخر فتح', 'Recently opened'],
+  ['progress-desc', 'الأعلى تقدماً', 'Highest progress'],
+  ['fav-first', 'المفضلة أولاً', 'Favorites first']
+];
+const sortMode = () => { const m = getPrefs().librarySort; return SORT_MODES.some((x) => x[0] === m) ? m : 'manual'; };
+const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' }) || String(a.id).localeCompare(String(b.id));
+function sortDocsBy(list, mode) {
+  const m = mode || sortMode();
+  const tie = (a, b) => byName(a, b);
+  const cmp = {
+    'manual': (a, b) => (typeof a.order === 'number' && typeof b.order === 'number' ? a.order - b.order : 0) || docAdded(b) - docAdded(a) || tie(a, b),
+    'name-asc': tie,
+    'name-desc': (a, b) => -tie(a, b),
+    'size-desc': (a, b) => (b.size || 0) - (a.size || 0) || tie(a, b),
+    'size-asc': (a, b) => (a.size || 0) - (b.size || 0) || tie(a, b),
+    'date-desc': (a, b) => docAdded(b) - docAdded(a) || tie(a, b),
+    'date-asc': (a, b) => docAdded(a) - docAdded(b) || tie(a, b),
+    'type': (a, b) => kindName(a.kind).localeCompare(kindName(b.kind)) || tie(a, b),
+    'opened-desc': (a, b) => (b.lastOpened || 0) - (a.lastOpened || 0) || docAdded(b) - docAdded(a) || tie(a, b),
+    'progress-desc': (a, b) => (b.progress || 0) - (a.progress || 0) || tie(a, b),
+    'fav-first': (a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || docAdded(b) - docAdded(a) || tie(a, b)
+  }[m] || tie;
+  return list.slice().sort(cmp);
+}
+function sortSelect(onChange) {
+  const cur = sortMode();
+  return h('label', { class: 'row', style: { gap: '6px', alignItems: 'center' } },
+    h('span', { class: 'small muted' }, L('ترتيب:', 'Sort:')),
+    h('select', { 'aria-label': L('ترتيب الملفات داخل المجلد', 'Sort files in folder'),
+      onchange: async (e) => { await setPref('librarySort', e.target.value); onChange(); } },
+      SORT_MODES.map(([v, ar, en]) => h('option', { value: v, selected: v === cur }, L(ar, en)))));
+}
 function folderLabel(d, subjects) {
   const s = subjects.find((x) => x.id === d.subjectId);
   if (s) return s.name;
@@ -172,20 +218,21 @@ async function rootView(root, params) {
           AUTO_FOLDERS.map((f) => h('option', { value: 'f:' + f.key, selected: allFolder === 'f:' + f.key }, getLang() === 'ar' ? f.ar : f.en))),
         h('select', { 'aria-label': L('النوع', 'Type'), onchange: (e) => { allKind = e.target.value; draw(); } },
           h('option', { value: '' }, L('كل الأنواع', 'All types')),
-          kinds.map((k) => h('option', { value: k, selected: allKind === k }, String(k).toUpperCase()))));
+          kinds.map((k) => h('option', { value: k, selected: allKind === k }, String(k).toUpperCase()))),
+        sortSelect(draw));
       out.append(bar);
       const inFolder = (d) => !allFolder || (allFolder.indexOf('s:') === 0 ? d.subjectId === allFolder.slice(2) : autoFolderKey(d) === allFolder.slice(2));
       const pool = docs.filter((d) => inFolder(d) && (!allKind || d.kind === allKind));
       const groups = [];
-      for (const s of subjects) { const g = sortDocs(pool.filter((d) => d.subjectId === s.id)); if (g.length) groups.push([s.name, g]); }
-      for (const f of AUTO_FOLDERS) { const g = sortDocs(pool.filter((d) => autoFolderKey(d) === f.key)); if (g.length) groups.push([getLang() === 'ar' ? f.ar : f.en, g]); }
+      for (const s of subjects) { const g = sortDocsBy(pool.filter((d) => d.subjectId === s.id)); if (g.length) groups.push([s.name, g]); }
+      for (const f of AUTO_FOLDERS) { const g = sortDocsBy(pool.filter((d) => autoFolderKey(d) === f.key)); if (g.length) groups.push([getLang() === 'ar' ? f.ar : f.en, g]); }
       if (!groups.length) out.append(emptyState(t('no_results'), 'empty-library'));
       for (const [label, g] of groups) {
         out.append(h('h3', { class: 'mb mt' }, '📁 ' + label + ' · ' + folderStats(g)));
         out.append(await docGrid(g, subjects, view, draw, rootDocMenu));
       }
     } else if (tab === 'favorites') {
-      const fav = sortDocs(docs.filter((d) => d.favorite));
+      const fav = sortDocsBy(docs.filter((d) => d.favorite));
       out.append(fav.length ? await docGrid(fav, subjects, view, draw, rootDocMenu) : emptyState(t('no_favorites'), 'empty-library'));
     } else if (tab === 'recent') {
       const rec = docs.filter((d) => d.lastOpened).sort((a, b) => b.lastOpened - a.lastOpened || docAdded(b) - docAdded(a)).slice(0, 24);
@@ -250,9 +297,10 @@ async function rootView(root, params) {
     });
     if (r) { await repo.addSubject({ name: r.name, semesterId: r.semesterId || null, coverFile: cover }); toast(t('saved'), 'ok'); draw(); }
   }
-  function rootDocMenu(d) {
+  function rootDocMenu(d) { prepareShareFile(d);
     actionSheet(d.name, [
       { icon: 'eye', label: t('open'), run: () => go(`library/doc/${d.id}`) },
+      { icon: 'upload', label: L('مشاركة لباقي التطبيقات', 'Share to other apps'), run: () => shareDocs([d]) },
       ...(aiAvailable(d) ? [{ icon: 'ai', label: t('ai_btn'), run: () => aiMenu(d) }] : []),
       { icon: 'folder', label: L('نقل إلى مجلد', 'Move to folder'), run: async () => {
         const dest = await folderPicker(d.subjectId);
@@ -296,12 +344,13 @@ async function autoFolderView(root, key) {
   ), body);
   const draw = async () => {
     const [subjects, docs] = await Promise.all([repo.listSubjects(), db.getAll('documents')]);
-    const g = sortDocs(docs.filter((d) => autoFolderKey(d) === f.key));
+    const g = sortDocsBy(docs.filter((d) => autoFolderKey(d) === f.key));
     out.textContent = '';
-    out.append(h('div', { class: 'toolbar' }, h('h3', { class: 'mb grow' }, folderStats(g)),
+    out.append(h('div', { class: 'toolbar' }, h('h3', { class: 'mb grow' }, folderStats(g)), sortSelect(draw),
       h('button', { class: 'btn ghost icon', title: t('view_toggle'), 'aria-label': t('view_toggle'), onclick: async () => { view = view === 'grid' ? 'list' : 'grid'; await setPref('libraryView', view); draw(); }, html: icon(view === 'grid' ? 'list' : 'grid') })));
-    const menu = (d) => actionSheet(d.name, [
+    const menu = (d) => { prepareShareFile(d); return actionSheet(d.name, [
       { icon: 'eye', label: t('open'), run: () => go(`library/doc/${d.id}`) },
+      { icon: 'upload', label: L('مشاركة لباقي التطبيقات', 'Share to other apps'), run: () => shareDocs([d]) },
       ...aiAvailable(d) ? [{ icon: 'ai', label: t('ai_btn'), run: () => aiMenu(d) }] : [],
       { icon: 'folder', label: L('نقل إلى مجلد', 'Move to folder'), run: async () => {
         const dest = await folderPicker(d.subjectId);
@@ -314,7 +363,7 @@ async function autoFolderView(root, key) {
       { icon: 'trash', label: t('delete'), danger: true, run: async () => {
         if (await confirmDialog(t('confirm_delete_doc', { name: d.name }))) { await repo.deleteDocument(d.id); toast(t('deleted')); draw(); }
       } }
-    ]);
+    ]); };
     out.append(g.length ? await docGrid(g, subjects, view, draw, menu) : emptyState(t('folder_empty'), 'empty-library'));
   };
   await draw();
@@ -322,7 +371,7 @@ async function autoFolderView(root, key) {
 
 // v5.418 Fariss: multi-select in the library — long-press a file or tap «تحديد ملفات»,
 // then bulk delete (confirm + undo), move, copy, share, download, favorite, generate.
-const SEL = { on: false, ids: new Set(), docs: new Map(), redraw: null, bar: null, hash: null };
+const SEL = { on: false, ids: new Set(), docs: new Map(), redraw: null, bar: null, hash: null, files: new Map() };
 function selStyle() {
   if (document.getElementById('apex-sel-style')) return;
   const st = document.createElement('style'); st.id = 'apex-sel-style';
@@ -351,7 +400,7 @@ function selRefresh() {
   if (cnt) cnt.textContent = L(`المحدد: ${SEL.ids.size} ملف`, `Selected: ${SEL.ids.size}`);
   SEL.bar.querySelectorAll('[data-need]').forEach((b) => { b.disabled = !SEL.ids.size; });
 }
-function selExit() { SEL.on = false; SEL.ids.clear(); SEL.hash = null; selRefresh(); }
+function selExit() { SEL.on = false; SEL.ids.clear(); SEL.files.clear(); SEL.hash = null; selRefresh(); }
 /* audit fixes: Escape leaves selection (a modal's own Escape runs first, in
    capture phase, and stops propagation); any route change — another
    section, folder or file — resets selection instead of carrying the bar
@@ -362,8 +411,57 @@ if (!window.__apexSelKeys) {
   window.addEventListener('hashchange', () => { if (SEL.on && SEL.hash && location.hash !== SEL.hash) selExit(); });
 }
 function selToggle(d) {
-  if (SEL.ids.has(d.id)) SEL.ids.delete(d.id); else { SEL.ids.add(d.id); SEL.docs.set(d.id, d); }
+  if (SEL.ids.has(d.id)) { SEL.ids.delete(d.id); SEL.files.delete(d.id); }
+  else { SEL.ids.add(d.id); SEL.docs.set(d.id, d); prepareShareFile(d); }
   selRefresh();
+}
+/* .16 Fariss «زر مشاركة ما شغال»: the old handler awaited selFiles()
+   (IndexedDB blob reads) BEFORE navigator.share, so Android Chrome's
+   transient user activation expired and share threw NotAllowedError,
+   swallowed by .catch(()=>{}). Files are now prepared the moment a file
+   is selected / its menu opens, and share is called synchronously inside
+   the tap. Names also gain their real extension (a PPTX named without
+   .pptx fails canShare on Android). */
+const MIME_EXT = { 'application/pdf': 'pdf', 'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx', 'application/vnd.ms-powerpoint': 'ppt', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx', 'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx', 'text/plain': 'txt', 'text/markdown': 'md', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'opus', 'audio/wav': 'wav', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'application/zip': 'zip', 'application/epub+zip': 'epub' };
+function shareFileName(d, blob) {
+  let name = String(d.fileName || d.name || 'file').trim() || 'file';
+  if (!/\.[A-Za-z0-9]{2,5}$/.test(name)) {
+    const ext = MIME_EXT[d.mime] || MIME_EXT[blob && blob.type] || ({ pdf: 'pdf', pptx: 'pptx', ppt: 'ppt', docx: 'docx', image: 'jpg', audio: 'mp3', video: 'mp4', text: 'txt' })[d.kind];
+    if (ext) name += '.' + ext;
+  }
+  return name;
+}
+async function prepareShareFile(d) {
+  if (!d || SEL.files.has(d.id) || !d.blobId) return SEL.files.get(d.id) || null;
+  try {
+    const blob = await repo.getBlob(d.blobId); if (!blob) return null;
+    const file = new File([blob], shareFileName(d, blob), { type: d.mime || blob.type || 'application/octet-stream' });
+    SEL.files.set(d.id, file); return file;
+  } catch (e) { return null; }
+}
+function sharePrepared(files) {
+  /* synchronous inside the tap — no await before navigator.share */
+  if (navigator.canShare && navigator.canShare({ files })) {
+    navigator.share({ files, title: 'APEX 27' }).catch((e) => {
+      if (e && e.name === 'AbortError') return;
+      toast(L('تعذّرت المشاركة: ', 'Share failed: ') + ((e && e.message) || e) + L(' — نزّل الملف بدلًا عنها', ' — downloading instead'), 'err');
+      files.forEach((f, i) => setTimeout(() => download(f, f.name), i * 350));
+    });
+    return true;
+  }
+  return false;
+}
+async function shareDocs(docs) {
+  const ready = docs.map((d) => SEL.files.get(d.id)).filter(Boolean);
+  if (ready.length === docs.length && ready.length) {
+    if (sharePrepared(ready)) return;
+    toast(L('مشاركة الملفات غير مدعومة هنا — بدأ التنزيل بدلًا عنها', 'File sharing unsupported here — downloading instead'), 'err');
+    ready.forEach((f, i) => setTimeout(() => download(f, f.name), i * 350));
+    return;
+  }
+  const files = (await Promise.all(docs.map(prepareShareFile))).filter(Boolean);
+  if (!files.length) { toast(L('لا ملفات قابلة للمشاركة', 'No shareable files'), 'err'); return; }
+  toast(L('الملف جاهز — اضغط «مشاركة» مرة أخرى لفتح قائمة التطبيقات', 'File ready — tap Share again to open the app list'), 'ok');
 }
 async function selFiles() {
   const out = [];
@@ -371,7 +469,7 @@ async function selFiles() {
     const d = await db.get('documents', id) || SEL.docs.get(id); if (!d) continue;
     const blob = d.blobId ? await repo.getBlob(d.blobId) : null;
     const name = d.fileName || d.name || 'file';
-    out.push({ d, blob, file: blob ? new File([blob], name, { type: d.mime || blob.type || 'application/octet-stream' }) : null });
+    out.push({ d, blob, file: blob ? new File([blob], shareFileName(d, blob), { type: d.mime || blob.type || 'application/octet-stream' }) : null });
   }
   return out;
 }
@@ -436,13 +534,7 @@ function selBar() {
         }
         toast(L(`تم نسخ ${n} ملف`, `Copied ${n} files`), 'ok'); selExit(); if (SEL.redraw) SEL.redraw();
       }),
-      act('upload', L('مشاركة', 'Share'), async () => {
-        const items = (await selFiles()).filter((x) => x.file);
-        if (!items.length) { toast(L('لا ملفات قابلة للمشاركة في المحدد', 'No shareable files selected'), 'err'); return; }
-        const files = items.map((x) => x.file);
-        if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files, title: 'APEX 27' }).catch(() => {});
-        else toast(L('مشاركة الملفات غير مدعومة هنا — استخدم التنزيل', 'File sharing not supported here — use Download'), 'err');
-      }),
+      act('upload', L('مشاركة', 'Share'), () => shareDocs([...SEL.ids].map((id) => SEL.docs.get(id)).filter(Boolean))),
       act('download', L('تنزيل/تصدير', 'Download'), async () => {
         const items = (await selFiles()).filter((x) => x.blob);
         if (!items.length) { toast(L('لا ملفات قابلة للتنزيل في المحدد', 'No downloadable files selected'), 'err'); return; }
@@ -497,7 +589,7 @@ async function docGrid(docs, subjects, view, onChange, menuFn, snippets) {
       if (e.target.closest('button')) return;
       lpX = e.clientX; lpY = e.clientY;
       clearTimeout(lpTimer);
-      lpTimer = setTimeout(() => { tile.dataset.lpSuppress = String(Date.now()); SEL.on = true; if (!SEL.ids.has(d.id)) selToggle(d); else selRefresh(); try { navigator.vibrate?.(15); } catch (_) {} }, 420);
+      lpTimer = setTimeout(() => { if (tile.dataset.lpDragReady) return; /* reorder owns this press; release-without-drag selects via apex-lp-select */ tile.dataset.lpSuppress = String(Date.now()); SEL.on = true; if (!SEL.ids.has(d.id)) selToggle(d); else selRefresh(); try { navigator.vibrate?.(15); } catch (_) {} }, 420);
     });
     /* audit fix: finger jitter used to cancel the long-press on the first
        pointermove; only real movement (>10px, i.e. a scroll/drag) cancels */
@@ -510,7 +602,8 @@ async function docGrid(docs, subjects, view, onChange, menuFn, snippets) {
       if (e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); SEL.on = true; selToggle(d); }
       else if (e.key === 'Enter') { e.preventDefault(); if (SEL.on) selToggle(d); else go(`library/doc/${d.id}`); }
     });
-    tile.addEventListener('contextmenu', (e) => { if (SEL.on) e.preventDefault(); });
+    tile.addEventListener('contextmenu', (e) => { if (SEL.on || tile.dataset.lpDragReady) e.preventDefault(); });
+    tile.addEventListener('apex-lp-select', () => { tile.dataset.lpSuppress = String(Date.now()); SEL.on = true; if (!SEL.ids.has(d.id)) selToggle(d); else selRefresh(); });
     grid.append(tile);
   }
   wrap.append(grid); selRefresh();
@@ -545,7 +638,7 @@ function attachReorder(els, recs, store, onDone) {
   // The slots are a snapshot taken before anything moves, so the target never depends on where the others
   // are at that moment (that dependency is what made items jump back and forth).
   const begin = (i, pid) => {
-    if (SEL.on) { st.armed = false; st.liftReady = null; return; } /* select wins */
+    if (SEL.on && store !== 'documents') { st.armed = false; st.liftReady = null; return; } /* .16: files drag even while selected */
     const el = els[i];
     st.slots = els.map(rectOf);
     const r = st.slots[i];
@@ -608,17 +701,17 @@ function attachReorder(els, recs, store, onDone) {
     el.classList.add('reorder-ready');
     el.addEventListener('click', (e) => { if (st.suppress) { e.preventDefault(); e.stopPropagation(); } }, true);
     el.addEventListener('contextmenu', (e) => { if (st.armed) e.preventDefault(); });
-    el.addEventListener('touchmove', (e) => { if (st.drag) e.preventDefault(); }, { passive: false });
+    el.addEventListener('touchmove', (e) => { if (st.drag || st.liftReady) e.preventDefault(); }, { passive: false });
     el.addEventListener('pointerdown', (e) => {
-      if (e.button > 0 || SEL.on || e.target.closest('button, a, input, textarea, select')) return;
+      if (e.button > 0 || (SEL.on && store !== 'documents') || e.target.closest('button, a, input, textarea, select')) return;
       st.sx = e.clientX; st.sy = e.clientY; st.armed = true; st.liftReady = null;
       clearTimeout(st.timer);
       /* audit fix: on file cards the long-press belongs to multi-select
          (420ms) first — reorder only arms here and lifts if the finger
          then drags (>10px) before select fires; folders lift as before */
       st.timer = setTimeout(() => {
-        if (SEL.on) return;
-        if (el.dataset && el.dataset.docId) st.liftReady = { i: els.indexOf(el), pid: e.pointerId };
+        if (SEL.on && store !== 'documents') return;
+        if (el.dataset && el.dataset.docId) { st.liftReady = { i: els.indexOf(el), pid: e.pointerId }; el.dataset.lpDragReady = '1'; try { navigator.vibrate?.(15); } catch (_) {} }
         else begin(els.indexOf(el), e.pointerId);
       }, 380);
     });
@@ -626,7 +719,7 @@ function attachReorder(els, recs, store, onDone) {
       if (!st.drag) {
         if (Math.hypot(e.clientX - st.sx, e.clientY - st.sy) > 10) {
           clearTimeout(st.timer);
-          if (st.liftReady && !SEL.on) { const lr = st.liftReady; st.liftReady = null; begin(lr.i, lr.pid); }
+          if (st.liftReady) { const lr = st.liftReady; st.liftReady = null; delete el.dataset.lpDragReady; begin(lr.i, lr.pid); }
         }
         return;
       }
@@ -643,8 +736,8 @@ function attachReorder(els, recs, store, onDone) {
       if (dist(centre(st.slots[st.t])) - bd < margin) return;
       st.t = best; reflow(best);
     });
-    el.addEventListener('pointerup', (e) => { st.armed = false; st.liftReady = null; clearTimeout(st.timer); if (st.drag && e.pointerId === st.drag.pid) finish(false); });
-    el.addEventListener('pointercancel', (e) => { st.armed = false; st.liftReady = null; clearTimeout(st.timer); if (st.drag && e.pointerId === st.drag.pid) finish(true); });
+    el.addEventListener('pointerup', (e) => { st.armed = false; const wasReady = !!st.liftReady; st.liftReady = null; delete el.dataset.lpDragReady; clearTimeout(st.timer); if (st.drag && e.pointerId === st.drag.pid) finish(false); else if (wasReady && !SEL.on) el.dispatchEvent(new CustomEvent('apex-lp-select')); });
+    el.addEventListener('pointercancel', (e) => { st.armed = false; st.liftReady = null; delete el.dataset.lpDragReady; clearTimeout(st.timer); if (st.drag && e.pointerId === st.drag.pid) finish(true); });
   });
 }
 
@@ -778,7 +871,8 @@ async function subjectView(root, subjectId, folderId) {
   const subjSearch = h('input', { type: 'search', placeholder: t('search_in_subject'), value: '', 'aria-label': t('search_in_subject'), dir: 'auto', autocomplete: 'off', oninput: debounce((e) => { q = e.target.value.trim(); draw(); }, 200) });
   const subjViewSlot = h('span');
   const subjOut = h('div');
-  body.append(h('div', { class: 'toolbar' }, subjSearch, subjViewSlot), subjOut);
+  const subjSortSlot = h('span');
+  body.append(h('div', { class: 'toolbar' }, subjSearch, subjSortSlot, subjViewSlot), subjOut);
   let subjSeq = 0;
   const draw = async () => {
     const seq = ++subjSeq;
@@ -792,9 +886,10 @@ async function subjectView(root, subjectId, folderId) {
       here = Q && Q.hybridSearch ? Q.hybridSearch(docs, q, { limit: 200 }).map((r) => r.item)
         : docs.filter((d) => (d.name + ' ' + (d.textCache || '')).toLowerCase().includes(q.toLowerCase()));
     }
-    else here = await orderItems(here, 'documents');
+    else here = sortDocsBy(await orderItems(here, 'documents'));
     subjOut.textContent = '';
     subjViewSlot.textContent = '';
+    subjSortSlot.textContent = ''; subjSortSlot.append(sortSelect(draw));
     subjViewSlot.append(h('button', { class: 'btn ghost icon', 'aria-label': t('view_toggle'), onclick: async () => { view = view === 'grid' ? 'list' : 'grid'; await setPref('libraryView', view); draw(); }, html: icon(view === 'grid' ? 'list' : 'grid') }));
     if (!q && subFolders.length) {
       const fg = h('div', { class: (view === 'grid' ? 'grid auto mb' : 'grid listview mb') });
@@ -810,7 +905,7 @@ async function subjectView(root, subjectId, folderId) {
     if (here.length) {
       const g = await docGrid(here, subjects, view, draw, docMenu);
       subjOut.append(g);
-      if (!q) attachReorder([...g.querySelectorAll('.tile')], here, 'documents', draw);
+      if (!q && sortMode() === 'manual') attachReorder([...g.querySelectorAll('.tile')], here, 'documents', draw);
     } else if (!subFolders.length) subjOut.append(emptyState(q ? t('no_results') : t('folder_empty'), 'empty-library'));
   };
 
@@ -836,9 +931,10 @@ async function subjectView(root, subjectId, folderId) {
       } }
     ]);
   }
-  function docMenu(d) {
+  function docMenu(d) { prepareShareFile(d);
     actionSheet(d.name, [
       { icon: 'eye', label: t('open'), run: () => go(`library/doc/${d.id}`) },
+      { icon: 'upload', label: L('مشاركة لباقي التطبيقات', 'Share to other apps'), run: () => shareDocs([d]) },
       ...(aiAvailable(d) ? [{ icon: 'ai', label: t('ai_btn'), run: () => aiMenu(d) }] : []),
       ...(['pdf', 'pptx', 'image'].includes(d.kind) ? [{ icon: 'eye', label: 'OCR — استخراج النص', run: () => __r('js/features/library/pdf-viewer.js').ocrDocument(d).catch((e) => __r('js/components/ui.js').toast(e?.message || String(e), 'err')) }] : []),
     { icon: 'star', label: d.favorite ? t('unfavorite') : t('favorite'), run: async () => { await db.put('documents', { ...d, favorite: d.favorite ? 0 : 1 }); draw(); } },
@@ -3006,21 +3102,32 @@ async function viewDoc(root, id, params = {}) {
       } else if (isAudioDoc) {
         // v5.304: audio files get an audio player (was: kind 'other' with a
         // wrong-task «تشغيل كفيديو» button).
-        const u = track(URL.createObjectURL(blob));
-        const audio = h('audio', { src: u, preload: 'metadata', style: { display: 'none' } });
+        // Fariss 2026-12-31: playback must continue in ANY place inside APEX
+        // (open a PDF/PPT/any section while listening). The element is owned
+        // by ApexPersistentAudio outside #view; this page only binds controls
+        // and unsubscribes on leave — it never pauses or revokes the URL.
+        const PA = window.ApexPersistentAudio;
+        const audio = PA ? PA.load({ id: 'doc:' + id, title: d.name, route: 'library/doc/' + id, blob })
+          : h('audio', { src: track(URL.createObjectURL(blob)), preload: 'metadata', style: { display: 'none' } });
         const timeLbl = h('span', { class: 'small muted', dir: 'ltr' }, '0:00 / 0:00');
         const seek = h('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': L('التقدم', 'Seek'), style: { width: '100%', minHeight: '44px' } });
         const fmtT2 = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-        const paint = () => { timeLbl.textContent = fmtT2(audio.currentTime) + ' / ' + fmtT2(audio.duration); if (audio.duration) seek.value = String(Math.round(audio.currentTime / audio.duration * 1000)); };
-        audio.addEventListener('timeupdate', paint); audio.addEventListener('loadedmetadata', paint);
+        let lastSave = 0;
+        const paint = () => {
+          timeLbl.textContent = fmtT2(audio.currentTime) + ' / ' + fmtT2(audio.duration);
+          if (audio.duration) seek.value = String(Math.round(audio.currentTime / audio.duration * 1000));
+          playBtn.textContent = audio.paused ? '▶ ' + L('تشغيل', 'Play') : '⏸ ' + L('إيقاف', 'Pause');
+          const now = Date.now();
+          if (audio.duration && now - lastSave > 5000) { lastSave = now; const p = Math.min(100, Math.round(100 * audio.currentTime / audio.duration)); if (p > (d.progress || 0)) { d.progress = p; drawProg(); } db.update('documents', id, { lastTime: Math.round(audio.currentTime), progress: d.progress || 0 }, { silent: true }).catch(() => {}); }
+        };
         seek.addEventListener('input', () => { if (audio.duration) audio.currentTime = Number(seek.value) / 1000 * audio.duration; });
         const playBtn = h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': L('تشغيل / إيقاف', 'Play / pause'), title: L('تشغيل / إيقاف', 'Play / pause'),
           onclick: () => { if (audio.paused) audio.play().catch((e) => toast(String(e.message || e), 'err')); else audio.pause(); } }, '▶ ' + L('تشغيل', 'Play'));
-        audio.addEventListener('play', () => { playBtn.textContent = '⏸ ' + L('إيقاف', 'Pause'); });
-        audio.addEventListener('pause', () => { playBtn.textContent = '▶ ' + L('تشغيل', 'Play'); });
+        if (PA) extraCleanups.push(PA.onUpdate(paint));
+        else { audio.addEventListener('timeupdate', paint); audio.addEventListener('loadedmetadata', paint); audio.addEventListener('play', paint); audio.addEventListener('pause', paint); }
         const rbtn = (label, fn, text) => h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': label, title: label, onclick: fn }, text);
         const speeds = [0.75, 1, 1.25, 1.5, 2];
-        const speedBtn = rbtn(L('السرعة', 'Speed'), () => { const i = speeds.indexOf(audio.playbackRate); audio.playbackRate = speeds[(i + 1) % speeds.length]; speedBtn.textContent = audio.playbackRate + '×'; }, '1×');
+        const speedBtn = rbtn(L('السرعة', 'Speed'), () => { const i = speeds.indexOf(audio.playbackRate); audio.playbackRate = speeds[(i + 1) % speeds.length]; speedBtn.textContent = audio.playbackRate + '×'; }, (audio.playbackRate || 1) + '×');
         const bar = window.ApexPlayerBar.create({ player: 'audio-player', rows: 1, anchors: { speed: [timeLbl] }, items: [
           { id: 'play', label: L('تشغيل / إيقاف', 'Play / pause'), el: playBtn, zone: 'row1', essential: true },
           { id: 'back10', label: L('رجوع 10 ث', 'Back 10s'), el: rbtn(L('رجوع 10 ث', 'Back 10s'), () => { audio.currentTime = Math.max(0, audio.currentTime - 10); }, '⟲10'), zone: 'row1' },
@@ -3029,8 +3136,12 @@ async function viewDoc(root, id, params = {}) {
           { id: 'download', label: L('تنزيل الملف', 'Download file'), el: rbtn(L('تنزيل الملف', 'Download file'), () => download(blob, d.fileName || d.name), '⤓ ' + L('تنزيل', 'Download')), zone: 'more' },
         ] });
         content.classList.add('reader-card');
-        content.append(bar.bar, seek, audio);
-        extraCleanups.push(() => { try { audio.pause(); } catch (e) {} });
+        content.append(bar.bar, seek,
+          h('p', { class: 'small muted', style: { margin: '8px 4px' } },
+            L('الصوت يستمر أثناء التنقّل داخل APEX وفتح PDF أو أي ملف — تحكّم فيه من الشريط أسفل الشاشة.',
+              'Audio keeps playing while you move inside APEX and open a PDF or any file — control it from the bar at the bottom.')));
+        if (!PA) { content.append(audio); extraCleanups.push(() => { try { audio.pause(); } catch (e) {} }); }
+        paint();
       } else if (d.kind === 'video') {
         content.className = 'card vp-card'; content.style.padding = '0';
         let saveT = 0;
@@ -3271,6 +3382,20 @@ function ensureStyle() {
     .vp-chip{flex:1;background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:8px;min-height:34px;font:inherit;font-size:.82rem;cursor:pointer}
     .vp-chip:hover,.vp-chip.on{background:rgba(96,165,250,.45)}
     @media (max-width:600px){.vp-vol,.vp-mute{display:none}.vp-stage{min-height:160px}}
+    /* Fariss 2027-01-01 video screenshot: buttons + bar crowded over the
+       video — three extra tool rows (link/notes, silence/translate,
+       pen/marker/eraser) stacked at the bottom covering the lecture.
+       Now every module's tool buttons share ONE compact nowrap row
+       inside the controls (scrolls sideways if needed), chips are
+       smaller/dark/uniform, and the volume slider (mute stays) hides
+       on tablet widths so the main bar breathes. No feature removed. */
+    .vp-tools-row{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;align-items:center;padding:6px 2px 2px;scrollbar-width:none}
+    .vp-tools-row::-webkit-scrollbar{display:none}
+    .vp-tools-row>.apex-vl-row2,.vp-tools-row>.apv-row,.vp-tools-row>#apex-ink-bar{display:contents}
+    .vp-tools-row button{flex:0 0 auto;min-height:38px!important;padding:5px 10px!important;font-size:13.5px!important;border-radius:10px!important}
+    .vp-tools-row #apex-ink-bar button,.vp-controls #apex-ink-bar button{background:rgba(10,15,30,.55);color:#fff;border:1px solid rgba(255,255,255,.35);box-shadow:none}
+    .vp-tools-row .apv-status{flex:1 1 auto;min-width:140px}
+    @media (max-width:1180px){.vp-vol{display:none}}
   `;
   document.head.append(s);
 }
@@ -5992,7 +6117,16 @@ async function mountPlayer(host, rec, o) {
   const blob = rec.blobId ? await repo.getBlob(rec.blobId) : null; const lecDoc = (id) => o.docName(id) || '';
   host.textContent = '';
   if (!blob) { host.append(h('div', { class: 'banner err ds-state ds-state--error ds-state--compact', role: 'alert' }, rec.status === 'unfinished' ? L('هذا التسجيل لم يكتمل حفظه. أعد فتح التطبيق ليُسترجع.', 'This recording was not fully saved. Reopen the app to recover it.') : L('ملف الصوت غير موجود.', 'The audio file is missing.'))); return { destroy() {}, seek() {}, audio: null }; }
-  let url = URL.createObjectURL(blob); const audio = new Audio(); lastAudio = audio; audio.preload = 'metadata'; audio.src = url; const altA = ['audio/mp4', 'audio/mpeg', 'audio/webm', 'audio/ogg', 'audio/aac', 'audio/wav', 'audio/3gpp', 'audio/flac'].filter((x) => x !== (blob.type || '')); let altAi = 0; const mediaCtl = BG.playbackSession(audio, { title: rec.name || L('تسجيل', 'Recording'), artist: 'APEX 27' }); let destroyed = false, applied = {}, lastTick = 0, tab = o.tab || 'pages';
+  // Fariss 2026-12-31: recording playback also continues in any place
+  // inside APEX — same persistent element/mini bar as library audio files.
+  const PA = window.ApexPersistentAudio;
+  let url = PA ? '' : URL.createObjectURL(blob);
+  const audio = PA ? PA.load({ id: 'rec:' + rec.id, title: rec.name || L('تسجيل', 'Recording'), route: rec.lectureId ? 'lectures/' + rec.lectureId : 'lectures', blob }) : new Audio();
+  lastAudio = audio;
+  if (!PA) { audio.preload = 'metadata'; audio.src = url; }
+  const altA = ['audio/mp4', 'audio/mpeg', 'audio/webm', 'audio/ogg', 'audio/aac', 'audio/wav', 'audio/3gpp', 'audio/flac'].filter((x) => x !== (blob.type || '')); let altAi = 0;
+  const mediaCtl = PA ? { end() {} } : BG.playbackSession(audio, { title: rec.name || L('تسجيل', 'Recording'), artist: 'APEX 27' });
+  let destroyed = false, applied = {}, lastTick = 0, tab = o.tab || 'pages';
   const total = () => (isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (rec.duration || 0));
   const saveRec = debounce(() => db.update('recordings', rec.id, { events: rec.events, marks: rec.marks, transcript: rec.transcript, name: rec.name }).catch((e) => toast(String(e.message || e), 'err')), 500);
   rec.events ||= []; rec.marks ||= [];
@@ -6001,7 +6135,7 @@ async function mountPlayer(host, rec, o) {
   const track = h('div', { class: 'lp-track' }, range); const cur = h('span', { class: 'lw-time' }, '0:00'), tot = h('span', { class: 'lw-time' }, fmtT(total()));
   const playBtn = h('button', { class: 'lw-b', type: 'button', onclick: () => (audio.paused ? audio.play().catch((e) => toast(String(e.message || e), 'err')) : audio.pause()) });
   const paintPlay = () => { playBtn.innerHTML = ico(audio.paused ? 'play' : 'pause'); playBtn.setAttribute('aria-label', audio.paused ? L('تشغيل', 'Play') : L('إيقاف', 'Pause')); }; paintPlay();
-  const speedSel = h('select', { style: { width: 'auto', minHeight: '40px' }, 'aria-label': L('السرعة', 'Speed'), onchange: () => { audio.playbackRate = Number(speedSel.value); } }, [0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => h('option', { value: v, selected: v === 1 }, v + '×')));
+  const speedSel = h('select', { style: { width: 'auto', minHeight: '40px' }, 'aria-label': L('السرعة', 'Speed'), onchange: () => { audio.playbackRate = Number(speedSel.value); } }, [0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => h('option', { value: v, selected: v === (audio.playbackRate || 1) }, v + '×')));
   const nowBox = h('div', { class: 'lp-now' }); const body = h('div'); const tabs = h('div', { class: 'row wrap gap-s' });
   const seek = (s, play) => { s = Math.max(0, Math.min(total() || s, s)); try { audio.currentTime = s; } catch (e) { /* not ready */ } if (play) audio.play().catch(() => {}); update(true); };
   const paintMarks = () => {
@@ -6030,12 +6164,30 @@ async function mountPlayer(host, rec, o) {
     body.querySelectorAll('.lp-row[data-t]').forEach((el) => { const a = Number(el.dataset.t), b = Number(el.dataset.n); el.classList.toggle('cur', T >= a && T < b); });
   }
   range.oninput = () => seek(Number(range.value) / 1000 * (total() || 0));
-  audio.addEventListener('timeupdate', () => update(false)); audio.addEventListener('play', () => { paintPlay(); o.onPlay && o.onPlay(audio, true); }); audio.addEventListener('pause', () => { paintPlay(); o.onPlay && o.onPlay(audio, false); }); audio.addEventListener('ended', paintPlay);
-  audio.addEventListener('seeked', () => update(true)); audio.addEventListener('loadedmetadata', () => { tot.textContent = fmtT(total()); paintMarks(); });
-  audio.addEventListener('durationchange', () => { if (isFinite(audio.duration)) { tot.textContent = fmtT(total()); paintMarks(); } });
-  audio.addEventListener('error', () => { if (audio.error && (audio.error.code === 3 || audio.error.code === 4) && altAi < altA.length && !destroyed) { const keep = audio.currentTime || 0; const old = url; url = URL.createObjectURL(new Blob([blob], { type: altA[altAi++] })); audio.src = url; audio.load(); if (keep > 1) audio.addEventListener('loadedmetadata', () => { try { audio.currentTime = keep; } catch (e) { /* ignore */ } }, { once: true }); setTimeout(() => URL.revokeObjectURL(old), 0); return; } host.prepend(h('div', { class: 'banner err' }, L('تعذّر تشغيل هذا الصوت في المتصفح.', 'This audio cannot be played by the browser.'))); });
+  const onTime = () => update(false);
+  const onPlayEv = () => { if (!destroyed) { paintPlay(); o.onPlay && o.onPlay(audio, true); } };
+  const onPauseEv = () => { if (!destroyed) { paintPlay(); o.onPlay && o.onPlay(audio, false); } };
+  const onSeeked = () => update(true);
+  const onMeta = () => { if (!destroyed) { tot.textContent = fmtT(total()); paintMarks(); } };
+  const onDur = () => { if (!destroyed && isFinite(audio.duration)) { tot.textContent = fmtT(total()); paintMarks(); } };
+  const onErr = () => { if (PA) return; /* persistent service retries alternate MIME types itself */
+    if (audio.error && (audio.error.code === 3 || audio.error.code === 4) && altAi < altA.length && !destroyed) { const keep = audio.currentTime || 0; const old = url; url = URL.createObjectURL(new Blob([blob], { type: altA[altAi++] })); audio.src = url; audio.load(); if (keep > 1) audio.addEventListener('loadedmetadata', () => { try { audio.currentTime = keep; } catch (e) { /* ignore */ } }, { once: true }); setTimeout(() => URL.revokeObjectURL(old), 0); return; }
+    if (!destroyed) host.prepend(h('div', { class: 'banner err' }, L('تعذّر تشغيل هذا الصوت في المتصفح.', 'This audio cannot be played by the browser.'))); };
   // WebM from MediaRecorder has no duration header: the stored duration is used, and the browser is nudged to learn the real one.
-  audio.addEventListener('loadedmetadata', () => { if (!isFinite(audio.duration)) { const f = () => { audio.removeEventListener('timeupdate', f); audio.currentTime = 0; }; audio.addEventListener('timeupdate', f); try { audio.currentTime = 1e7; } catch (e) { /* ignore */ } } }, { once: true });
+  // Guarded so remounting the persistent element mid-playback never seeks it away.
+  const onMetaNudge = () => { if (!isFinite(audio.duration) && audio.paused && (audio.currentTime || 0) < 1) { const f = () => { audio.removeEventListener('timeupdate', f); audio.currentTime = 0; }; audio.addEventListener('timeupdate', f); try { audio.currentTime = 1e7; } catch (e) { /* ignore */ } } };
+  audio.addEventListener('timeupdate', onTime); audio.addEventListener('play', onPlayEv); audio.addEventListener('pause', onPauseEv); audio.addEventListener('ended', paintPlay);
+  audio.addEventListener('seeked', onSeeked); audio.addEventListener('loadedmetadata', onMeta);
+  audio.addEventListener('durationchange', onDur);
+  audio.addEventListener('error', onErr);
+  audio.addEventListener('loadedmetadata', onMetaNudge, { once: true });
+  const unbindAudio = () => {
+    audio.removeEventListener('timeupdate', onTime); audio.removeEventListener('play', onPlayEv);
+    audio.removeEventListener('pause', onPauseEv); audio.removeEventListener('ended', paintPlay);
+    audio.removeEventListener('seeked', onSeeked); audio.removeEventListener('loadedmetadata', onMeta);
+    audio.removeEventListener('durationchange', onDur); audio.removeEventListener('error', onErr);
+    audio.removeEventListener('loadedmetadata', onMetaNudge);
+  };
 
   const addEventDlg = async (pre = {}) => {
     const docs = o.docsList(); if (!docs.length) { toast(L('أضف ملفاً إلى مساحة العمل أولاً.', 'Add a file to the workspace first.'), 'err'); return; }
@@ -6128,7 +6280,13 @@ async function mountPlayer(host, rec, o) {
   lpBar.bar.classList.add('lp-ctl');
   host.append(lpBar.bar, track, nowBox, tabs, body);
   paintMarks(); draw(); paintPlay();
-  return { audio, seek, destroy() { destroyed = true; try { mediaCtl.end(); } catch (e) { /* ignore */ } try { audio.pause(); } catch (e) { /* ignore */ } audio.removeAttribute('src'); audio.load(); URL.revokeObjectURL(url); saveRec.flush(); }, refresh() { paintMarks(); draw(); }, rec };
+  return { audio, seek, destroy() {
+    destroyed = true; unbindAudio(); saveRec.flush();
+    if (PA) return; /* leaving the workspace must NOT stop playback */
+    try { mediaCtl.end(); } catch (e) { /* ignore */ }
+    try { audio.pause(); } catch (e) { /* ignore */ }
+    audio.removeAttribute('src'); audio.load(); URL.revokeObjectURL(url);
+  }, refresh() { paintMarks(); draw(); }, rec };
 }
 
 // ---------------------------------------------------------------- video URL helper
@@ -6435,8 +6593,8 @@ async function workspaceView(root, lecId) {
     const imp = h('button', { class: 'lw-b', type: 'button', html: ico('up') + L('استيراد صوت', 'Import audio'), onclick: async () => { const [f] = await pickFiles({ accept: 'audio/*,.mp3,.m4a,.wav,.aac,.webm,.ogg,.opus,.flac,.amr,.3gp,.mp4,*/*' }); if (!f) return; try { const r = await importAudio(f, lecId); recs.push(r); curRec = r; toast(L('تم استيراد التسجيل. يمكنك الآن ربطه بالصفحات.', 'Imported. You can now link it to pages.'), 'ok'); drawDock(); } catch (e) { toast(String(e.message || e), 'err'); showErr(e); } } });
     top.append(sel, imp);
     if (curRec) top.append(h('button', { class: 'lw-b', type: 'button', title: L('تنزيل الصوت', 'Download audio'), 'aria-label': L('تنزيل', 'Download'), html: ico('dl'), onclick: async () => { const b = curRec.blobId && await repo.getBlob(curRec.blobId); if (b) download(b, `${curRec.name}.${extOfMime(curRec.mime || b.type)}`); } }),
-      h('button', { class: 'lw-b', type: 'button', title: L('تعديل الاسم', 'Rename'), 'aria-label': L('تعديل الاسم', 'Rename'), html: ico('edit'), onclick: async () => { const r = await formDialog({ title: L('اسم التسجيل', 'Recording name'), fields: [{ name: 'name', label: L('الاسم', 'Name'), type: 'text', value: curRec.name }] }); if (r && r.name.trim()) { curRec.name = r.name.trim(); await db.update('recordings', curRec.id, { name: curRec.name }); drawDock(); } } }),
-      h('button', { class: 'lw-b danger', type: 'button', title: L('حذف التسجيل', 'Delete recording'), 'aria-label': L('حذف', 'Delete'), html: ico('trash'), onclick: async () => { if (!await confirmDialog(L('حذف هذا التسجيل وروابطه وعلاماته ونصه؟ لا يمكن التراجع.', 'Delete this recording with its links, marks and transcript? This cannot be undone.'))) return; if (curRec.blobId) await db.remove('blobs', curRec.blobId).catch(() => {}); await db.remove('recordings', curRec.id); recs = recs.filter((r) => r.id !== curRec.id); curRec = recs[recs.length - 1] || null; lec.panes.forEach((p) => paintChip(p, ctl.get(p.id))); drawDock(); } }));
+      h('button', { class: 'lw-b', type: 'button', title: L('تعديل الاسم', 'Rename'), 'aria-label': L('تعديل الاسم', 'Rename'), html: ico('edit'), onclick: async () => { const r = await formDialog({ title: L('اسم التسجيل', 'Recording name'), fields: [{ name: 'name', label: L('الاسم', 'Name'), type: 'text', value: curRec.name }] }); if (r && r.name.trim()) { curRec.name = r.name.trim(); await db.update('recordings', curRec.id, { name: curRec.name }); if (window.ApexPersistentAudio) window.ApexPersistentAudio.load({ id: 'rec:' + curRec.id, title: curRec.name }); drawDock(); } } }),
+      h('button', { class: 'lw-b danger', type: 'button', title: L('حذف التسجيل', 'Delete recording'), 'aria-label': L('حذف', 'Delete'), html: ico('trash'), onclick: async () => { if (!await confirmDialog(L('حذف هذا التسجيل وروابطه وعلاماته ونصه؟ لا يمكن التراجع.', 'Delete this recording with its links, marks and transcript? This cannot be undone.'))) return; if (window.ApexPersistentAudio) window.ApexPersistentAudio.closeIf('rec:' + curRec.id); if (curRec.blobId) await db.remove('blobs', curRec.blobId).catch(() => {}); await db.remove('recordings', curRec.id); recs = recs.filter((r) => r.id !== curRec.id); curRec = recs[recs.length - 1] || null; lec.panes.forEach((p) => paintChip(p, ctl.get(p.id))); drawDock(); } }));
     dockBody.append(top);
     if (mine()) { const live = h('div'); dockBody.append(h('div', { class: 'banner warn' }, L('التسجيل جارٍ. تُسجَّل تلقائياً كل صفحة أو شريحة تنتقل إليها. بعد الإنهاء يظهر المشغّل هنا.', 'Recording in progress. Every page or slide you move to is logged automatically. The player appears here when you stop.')), live);
       const drawLive = () => { live.textContent = ''; const ev = R.events.filter((e) => e.type !== 'focus').slice(-8).reverse(); live.append(h('div', { class: 'lp-list' }, ev.map((e) => h('div', { class: 'lp-row' }, h('span', { class: 'tm' }, fmtT(e.t)), h('span', { class: 'tx' }, `${KIND_LABEL[e.kind] || ''} · ${docName(e.docId)} · ${e.page ? L('ص ', 'p.') + e.page : e.vt != null ? fmtT(e.vt) : ''}`))))); }; drawLive(); liveDraw = drawLive; return; }
