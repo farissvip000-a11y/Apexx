@@ -1,0 +1,10 @@
+{
+ "zolai_report_commit": "6e4e7c0079abdd310207a1ac195f6490038ab52b",
+ "zolai_report_path": "outbox/report-10-apexx-sync-20270101-12-2027-01-01.md",
+ "report_committed_at": "2027-01-01T07:59:17Z",
+ "report_content_sha": "8af425fbae8ed4a959078b1ebe6cd048c215cefe48238aafd4acaec9182dc78a",
+ "report_blob_sha": "82de9a062ad099bfb79fc0c9011f9f13b5929e3f",
+ "gate_checked_at": "2027-01-01T09:59:25.752936+02:00",
+ "verification": "publish gate read zolai contents+commits via API; server recomputes sha256+blob from publish-reports/<commit>.md",
+ "anchored_by": "zolai-pat"
+}
